@@ -72,6 +72,8 @@ async function resultBytes(page, list, n = 0) {
   }, [list, n]);
   return Uint8Array.from(arr);
 }
+// Click the option's label, as a person would (the radio itself is visually hidden under its text).
+const pick = (page, name, value) => page.click(`label:has(> input[name="${name}"][value="${value}"])`);
 const resultNames = (page, list) => page.$$eval(`#${list} .n`, (els) => els.map((e) => e.textContent));
 const blobType = (page, list, n = 0) => page.evaluate(async ([list, n]) => {
   const a = document.querySelectorAll(`#${list} a.dl`)[n];
@@ -88,7 +90,7 @@ test("images: PNG and JPG to WebP, resized, with a zip of both", async () => {
   const { page, context, errors, outside } = await open();
   await page.setInputFiles("#imgFiles", [fixture("photo.png"), fixture("photo.jpg")]);
   assert.equal(await page.$$eval("#imgPicked li", (l) => l.length), 2);
-  await page.check('input[name="imgFmt"][value="webp"]');
+  await pick(page, "imgFmt", "webp");
   await page.selectOption("#imgMax", "800");
   await page.click("#imgGo");
   await page.waitForFunction(() => /完成/.test(document.getElementById("imgStatus").textContent));
@@ -117,7 +119,8 @@ test("images: HEIC to JPG through heic-to, and PNG to JPG shrinks with 長邊最
 
 test("images: a file that isn't a picture fails on its own line", async () => {
   const { page, context } = await open();
-  await page.setInputFiles("#imgFiles", [{ name: "note.png", mimeType: "image/png", buffer: Buffer.from("not an image") }, fixture("photo.png")]);
+  await page.setInputFiles("#imgFiles", [{ name: "note.png", mimeType: "image/png", buffer: Buffer.from("not an image") },
+    { name: "photo.png", mimeType: "image/png", buffer: fs.readFileSync(fixture("photo.png")) }]);
   await page.click("#imgGo");
   await page.waitForFunction(() => /完成/.test(document.getElementById("imgStatus").textContent));
   assert.match(await page.textContent("#imgStatus"), /完成 1 張，1 張失敗/);
@@ -131,7 +134,7 @@ test("PDF: pictures into one PDF, a page each", async () => {
   await page.setInputFiles("#i2pFiles", [fixture("photo.jpg"), fixture("photo.png")]);
   await page.click("#i2pPicked li:nth-child(2) button[aria-label^='往上移']");
   assert.match(await page.textContent("#i2pPicked li:first-child"), /1\. photo\.png/);
-  await page.check('input[name="i2pPage"][value="a4"]');
+  await pick(page, "i2pPage", "a4");
   await page.click("#i2pGo");
   await page.waitForFunction(() => /完成/.test(document.getElementById("pdfStatus").textContent));
   const doc = await PDFLib.PDFDocument.load(await resultBytes(page, "pdfResults"));
@@ -146,7 +149,7 @@ test("PDF: chosen pages to PNG", async () => {
   await page.click("#tab-pdf");
   await page.click("button[data-mode='pdf2img']");
   await page.setInputFiles("#p2iFile", [{ name: "報告.pdf", mimeType: "application/pdf", buffer: await makePdf(3) }]);
-  await page.check('input[name="p2iFmt"][value="png"]');
+  await pick(page, "p2iFmt", "png");
   await page.fill("#p2iPages", "2-3");
   await page.click("#p2iGo");
   await page.waitForFunction(() => /完成/.test(document.getElementById("pdfStatus").textContent), null, { timeout: 30000 });
@@ -185,7 +188,7 @@ test("video: MP4 to MP3 and GIF with ffmpeg.wasm; the core downloads once", { ti
   const { page, context, errors, outside, coreHits } = await open();
   await page.click("#tab-video");
   await page.setInputFiles("#vidFile", fixture("clip.mp4"));
-  await page.check('input[name="vidFmt"][value="mp3"]');
+  await pick(page, "vidFmt", "mp3");
   await page.click("#vidGo");
   await page.waitForFunction(() => /完成|轉不了|失敗/.test(document.getElementById("vidStatus").textContent), null, { timeout: 180000 });
   assert.equal(await page.textContent("#vidStatus"), "完成");
@@ -194,7 +197,7 @@ test("video: MP4 to MP3 and GIF with ffmpeg.wasm; the core downloads once", { ti
   assert.ok(mp3.length > 1000 && (mp3[0] === 0x49 || mp3[0] === 0xFF));   // "ID3" tag or a frame header
   assert.equal(coreHits(), 2);
 
-  await page.check('input[name="vidFmt"][value="gif"]');
+  await pick(page, "vidFmt", "gif");
   await page.fill("#vidLen", "0.5");
   await page.click("#vidGo");
   await page.waitForFunction(() => document.querySelector("#vidResults .n")?.textContent === "clip.gif" || /轉不了|失敗/.test(document.getElementById("vidStatus").textContent), null, { timeout: 120000 });
@@ -208,7 +211,7 @@ test("video: MP4 to MP3 and GIF with ffmpeg.wasm; the core downloads once", { ti
   await second.goto(base);
   await second.click("#tab-video");
   await second.setInputFiles("#vidFile", fixture("clip.mp4"));
-  await second.check('input[name="vidFmt"][value="mp3"]');
+  await pick(second, "vidFmt", "mp3");
   await second.click("#vidGo");
   await second.waitForFunction(() => /完成|轉不了|失敗/.test(document.getElementById("vidStatus").textContent), null, { timeout: 180000 });
   assert.equal(await second.textContent("#vidStatus"), "完成");

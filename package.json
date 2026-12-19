@@ -1,0 +1,13 @@
+{
+  "name": "file-converter",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@ffmpeg/core": "0.12.10",
+    "pdf-lib": "1.17.1",
+    "playwright": "1.66.1"
+  }
+}

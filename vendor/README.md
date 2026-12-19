@@ -1,0 +1,14 @@
+Third-party files, copied unmodified from npm (only pdf-lib's trailing sourceMappingURL comment was removed,
+because the .map file is not shipped). To update one, copy the same paths from the new npm version, bump the
+version here, in README.md and in package.json (devDependencies used by the tests), and bump CACHE in sw.js.
+
+| Path | npm package | Version | From | License |
+| --- | --- | --- | --- | --- |
+| vendor/ffmpeg/*.js | @ffmpeg/ffmpeg | 0.12.15 | dist/esm/{classes,const,errors,index,types,utils,worker}.js | MIT (licenses/ffmpeg-wasm.txt) |
+| vendor/pdfjs/pdf.min.mjs, pdf.worker.min.mjs | pdfjs-dist | 6.5.438 | build/ | Apache-2.0 (licenses/pdfjs-dist.txt) |
+| vendor/pdf-lib.min.js | pdf-lib | 1.17.1 | dist/pdf-lib.min.js | MIT (licenses/pdf-lib.txt) |
+| vendor/heic-to.js | heic-to | 1.6.7 | dist/iife/heic-to.js | LGPL-3.0 (licenses/heic-to.txt) |
+
+ffmpeg's core (@ffmpeg/core 0.12.10, GPL-2.0-or-later, ~31 MB) is not copied: app.js loads it from jsDelivr
+(FFMPEG_CORE) and keeps it in the Cache API (FFMPEG_CACHE). Change both together when updating it.
+The ffmpeg wrapper must stay same-origin: it starts its worker from `new URL("./worker.js", import.meta.url)`.

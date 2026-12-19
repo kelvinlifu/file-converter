@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#eef1f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d141b" media="(prefers-color-scheme: dark)">
+<meta name="description" content="在瀏覽器裡轉圖片、影片、PDF，檔案不會上傳">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="檔案轉換">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<title>檔案轉換器</title>
+<style>
+/* One column, three tabs (圖片 / 影音 / PDF). Each tab: pick files, a few options, a button, then the results list. */
+:root {
+  --bg: #eef1f4; --panel: #ffffff; --ink: #18212b; --muted: #5d6b79; --line: #d6dde4;
+  --accent: #2f6fb0; --accent-soft: #dbe8f5; --ok: #2e7d4f; --warn: #b5462f;
+  --font: "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --num: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d141b; --panel: #151f29; --ink: #e6ecf2; --muted: #93a3b3; --line: #26333f; --accent: #6fa8e0; --accent-soft: #1c3247; --ok: #6fd39a; --warn: #ff8a6b; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.5; }
+.wrap {
+  max-width: 600px; margin: 0 auto;
+  padding: max(20px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(40px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  display: flex; flex-direction: column; gap: 14px;
+}
+header h1 { font-size: 1.15rem; margin: 0; letter-spacing: .04em; }
+header p { margin: 2px 0 0; font-size: .82rem; color: var(--muted); }
+.tabs, .seg { display: flex; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
+.tabs button, .seg button, .seg label {
+  flex: 1; font: inherit; border: none; background: transparent; color: var(--muted); border-radius: 9px; min-height: 42px; cursor: pointer; padding: 0 6px;
+  display: flex; align-items: center; justify-content: center; text-align: center;
+}
+.tabs button { font-weight: 700; font-size: 1rem; }
+.tabs button[aria-selected="true"], .seg button[aria-pressed="true"], .seg input:checked + span { color: var(--ink); }
+.tabs button[aria-selected="true"], .seg button[aria-pressed="true"], .seg label:has(input:checked) { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label:has(input:focus-visible) { outline: 2px solid var(--accent); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.drop {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center;
+  border: 2px dashed var(--line); border-radius: 12px; min-height: 110px; padding: 14px; cursor: pointer; color: var(--muted);
+}
+.drop strong { color: var(--accent); font-size: 1.02rem; }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.drop:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field > span, .field > label { font-size: .85rem; color: var(--muted); }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+select, input[type="text"] {
+  font: inherit; font-size: 16px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-height: 44px; padding: 0 10px; width: 100%;
+}
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.go { font: inherit; font-weight: 700; font-size: 1rem; color: #fff; background: var(--accent); border: none; border-radius: 10px; min-height: 48px; cursor: pointer; }
+.go:disabled { opacity: .45; cursor: default; }
+.ghost { font: inherit; font-size: .9rem; color: var(--accent); background: transparent; border: 1px solid var(--line); border-radius: 8px; min-height: 40px; padding: 0 12px; cursor: pointer; }
+.hint { font-size: .8rem; color: var(--muted); margin: 0; }
+.picked { list-style: none; margin: 0; padding: 0; }
+.picked li { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); min-height: 44px; }
+.picked li:first-child { border-top: none; }
+.picked li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picked li .s { font-size: .78rem; color: var(--muted); font-family: var(--num); }
+.picked li button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; min-width: 38px; min-height: 38px; cursor: pointer; }
+.picked li button:disabled { opacity: .3; cursor: default; }
+.bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.status { font-size: .88rem; color: var(--muted); margin: 0; }
+.status.err { color: var(--warn); font-weight: 700; }
+.results { list-style: none; margin: 0; padding: 0; }
+.results li { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 10px; align-items: center; border-top: 1px solid var(--line); padding: 8px 0; }
+.results li:first-child { border-top: none; }
+.results .thumb { width: 56px; height: 56px; border-radius: 6px; object-fit: cover; background: var(--bg); display: flex; align-items: center; justify-content: center; font-size: .72rem; color: var(--muted); font-weight: 700; }
+.results .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.results .s { font-size: .78rem; color: var(--muted); }
+.results .bad .s { color: var(--warn); }
+.results a.dl { color: var(--accent); font-weight: 700; text-decoration: none; padding: 10px 6px; }
+.results video, .results audio { width: 100%; grid-column: 1 / -1; }
+.allbar { display: flex; gap: 8px; flex-wrap: wrap; }
+footer { font-size: .78rem; color: var(--muted); padding: 0 4px; display: flex; flex-direction: column; gap: 4px; }
+footer a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>檔案轉換器</h1>
+    <p>圖片、影片、PDF 都在這台裝置的瀏覽器裡轉，檔案不會上傳。</p>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="轉換種類">
+    <button type="button" role="tab" id="tab-image" aria-controls="pane-image" aria-selected="true">圖片</button>
+    <button type="button" role="tab" id="tab-video" aria-controls="pane-video" aria-selected="false">影音</button>
+    <button type="button" role="tab" id="tab-pdf" aria-controls="pane-pdf" aria-selected="false">PDF</button>
+  </nav>
+
+  <!-- ===== 圖片 ===== -->
+  <section id="pane-image" role="tabpanel" aria-labelledby="tab-image" class="card">
+    <label class="drop" id="imgDrop">
+      <strong>選擇圖片</strong><span>可以多選，也可以拖進來</span>
+      <span class="hint">JPG、PNG、WebP、GIF、BMP、HEIC（iPhone 照片）</span>
+      <input type="file" id="imgFiles" accept="image/*,.heic,.heif" multiple>
+    </label>
+    <ul class="picked" id="imgPicked"></ul>
+    <div class="field"><span>轉成</span>
+      <div class="seg" role="radiogroup" aria-label="輸出格式">
+        <label><input type="radio" name="imgFmt" value="jpg" checked><span>JPG</span></label>
+        <label><input type="radio" name="imgFmt" value="png"><span>PNG</span></label>
+        <label><input type="radio" name="imgFmt" value="webp"><span>WebP</span></label>
+      </div>
+    </div>
+    <div class="row2">
+      <div class="field" id="imgQualityBox"><label for="imgQuality">畫質 <b id="imgQualityVal">85</b></label>
+        <input type="range" id="imgQuality" min="10" max="100" step="5" value="85"></div>
+      <div class="field"><label for="imgMax">長邊最多</label>
+        <select id="imgMax">
+          <option value="0">原尺寸</option><option value="4096">4096 px</option><option value="2560">2560 px</option>
+          <option value="1920">1920 px</option><option value="1280">1280 px</option><option value="800">800 px</option>
+        </select></div>
+    </div>
+    <button type="button" class="go" id="imgGo" disabled>開始轉換</button>
+    <p class="status" id="imgStatus" aria-live="polite"></p>
+    <ul class="results" id="imgResults"></ul>
+    <div class="allbar" id="imgAll" hidden></div>
+  </section>
+
+  <!-- ===== 影音 ===== -->
+  <section id="pane-video" role="tabpanel" aria-labelledby="tab-video" class="card" hidden>
+    <label class="drop" id="vidDrop">
+      <strong>選擇影片或音檔</strong><span>一次一個，也可以拖進來</span>
+      <span class="hint">MP4、MOV、WebM、MKV 等</span>
+      <input type="file" id="vidFile" accept="video/*,audio/*,.mkv,.mov">
+    </label>
+    <ul class="picked" id="vidPicked"></ul>
+    <div class="field"><span>轉成</span>
+      <div class="seg" role="radiogroup" aria-label="輸出格式">
+        <label><input type="radio" name="vidFmt" value="mp4" checked><span>MP4</span></label>
+        <label><input type="radio" name="vidFmt" value="webm"><span>WebM</span></label>
+        <label><input type="radio" name="vidFmt" value="gif"><span>GIF</span></label>
+        <label><input type="radio" name="vidFmt" value="mp3"><span>MP3</span></label>
+      </div>
+    </div>
+    <div class="field" id="vidSizeBox"><label for="vidSize">畫面大小</label>
+      <select id="vidSize"><option value="0">原尺寸</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option></select></div>
+    <div class="row2" id="gifBox" hidden>
+      <div class="field"><label for="gifWidth">寬度</label>
+        <select id="gifWidth"><option value="320">320 px</option><option value="480" selected>480 px</option><option value="640">640 px</option></select></div>
+      <div class="field"><label for="gifFps">每秒張數</label>
+        <select id="gifFps"><option value="5">5</option><option value="10" selected>10</option><option value="15">15</option></select></div>
+    </div>
+    <div class="row2">
+      <div class="field"><label for="vidStart">從第幾秒開始</label><input type="text" id="vidStart" inputmode="decimal" placeholder="不填＝從頭，例如 1:05" autocomplete="off"></div>
+      <div class="field"><label for="vidLen">長度（秒）</label><input type="text" id="vidLen" inputmode="decimal" placeholder="不填＝到結尾" autocomplete="off"></div>
+    </div>
+    <p class="hint" id="vidNote">第一次轉影片要先下載約 31 MB 的轉檔程式，之後會存在這台裝置。用手機轉長影片會很久，轉 WebM 又比 MP4 慢。</p>
+    <div class="allbar"><button type="button" class="go" id="vidGo" disabled style="flex:1">開始轉換</button><button type="button" class="ghost" id="vidCancel" hidden>取消</button></div>
+    <div class="bar" id="vidBar" hidden><i></i></div>
+    <p class="status" id="vidStatus" aria-live="polite"></p>
+    <ul class="results" id="vidResults"></ul>
+  </section>
+
+  <!-- ===== PDF ===== -->
+  <section id="pane-pdf" role="tabpanel" aria-labelledby="tab-pdf" class="card" hidden>
+    <div class="seg" role="group" aria-label="PDF 工具">
+      <button type="button" data-mode="img2pdf" aria-pressed="true">圖片合成 PDF</button>
+      <button type="button" data-mode="pdf2img" aria-pressed="false">PDF 轉圖片</button>
+      <button type="button" data-mode="merge" aria-pressed="false">合併 PDF</button>
+    </div>
+
+    <div id="mode-img2pdf">
+      <div class="card" style="padding:0;border:none;gap:12px">
+        <label class="drop" id="i2pDrop">
+          <strong>選擇圖片</strong><span>可以多選，一張圖一頁，順序可以調</span>
+          <input type="file" id="i2pFiles" accept="image/*,.heic,.heif" multiple>
+        </label>
+        <ul class="picked" id="i2pPicked"></ul>
+        <div class="field"><span>頁面</span>
+          <div class="seg" role="radiogroup" aria-label="頁面大小">
+            <label><input type="radio" name="i2pPage" value="fit" checked><span>跟圖片一樣比例</span></label>
+            <label><input type="radio" name="i2pPage" value="a4"><span>A4</span></label>
+          </div>
+        </div>
+        <button type="button" class="go" id="i2pGo" disabled>產生 PDF</button>
+      </div>
+    </div>
+
+    <div id="mode-pdf2img" hidden>
+      <div class="card" style="padding:0;border:none;gap:12px">
+        <label class="drop" id="p2iDrop">
+          <strong>選擇 PDF</strong><span>每一頁存成一張圖</span>
+          <input type="file" id="p2iFile" accept="application/pdf,.pdf">
+        </label>
+        <ul class="picked" id="p2iPicked"></ul>
+        <div class="row2">
+          <div class="field"><span>格式</span>
+            <div class="seg" role="radiogroup" aria-label="圖片格式">
+              <label><input type="radio" name="p2iFmt" value="jpg" checked><span>JPG</span></label>
+              <label><input type="radio" name="p2iFmt" value="png"><span>PNG</span></label>
+            </div>
+          </div>
+          <div class="field"><label for="p2iScale">清晰度</label>
+            <select id="p2iScale"><option value="1.5">標準</option><option value="2" selected>高</option><option value="3">很高</option></select></div>
+        </div>
+        <div class="field"><label for="p2iPages">頁數</label><input type="text" id="p2iPages" placeholder="不填＝全部，例如 1-3,5" autocomplete="off"></div>
+        <button type="button" class="go" id="p2iGo" disabled>轉成圖片</button>
+      </div>
+    </div>
+
+    <div id="mode-merge" hidden>
+      <div class="card" style="padding:0;border:none;gap:12px">
+        <label class="drop" id="mrgDrop">
+          <strong>選擇 PDF</strong><span>選兩個以上，順序可以調</span>
+          <input type="file" id="mrgFiles" accept="application/pdf,.pdf" multiple>
+        </label>
+        <ul class="picked" id="mrgPicked"></ul>
+        <button type="button" class="go" id="mrgGo" disabled>合併</button>
+      </div>
+    </div>
+
+    <p class="status" id="pdfStatus" aria-live="polite"></p>
+    <ul class="results" id="pdfResults"></ul>
+    <div class="allbar" id="pdfAll" hidden></div>
+  </section>
+
+  <footer>
+    <span>所有轉換都在瀏覽器裡完成，不會把檔案傳到任何伺服器。只有第一次轉影片時，會從 jsDelivr 下載 ffmpeg 轉檔程式。</span>
+    <span>使用的開放原始碼：<a href="https://github.com/ffmpegwasm/ffmpeg.wasm">ffmpeg.wasm</a>、<a href="https://github.com/mozilla/pdf.js">PDF.js</a>、<a href="https://github.com/Hopding/pdf-lib">pdf-lib</a>、<a href="https://github.com/hoppergee/heic-to">heic-to</a>（授權見 <a href="https://github.com/kelvinlifu/file-converter">GitHub</a>）</span>
+  </footer>
+</div>
+
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

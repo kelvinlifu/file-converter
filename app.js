@@ -1,0 +1,546 @@
+// The page: three tabs, each with its own file list, options and results. Everything runs in this browser;
+// the only network requests are this site's own files and, the first time a video is converted, ffmpeg's core
+// from jsDelivr (kept in the Cache API afterwards). Pure helpers live in core.js (window.FC).
+(function () {
+  "use strict";
+  var FC = window.FC;
+  var $ = function (id) { return document.getElementById(id); };
+  var abs = function (path) { return new URL(path, location.href).href; };
+
+  var FFMPEG_CORE = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/";
+  var FFMPEG_CACHE = "file-converter-ffmpeg-core-0.12.10";
+  var MAX_PIXELS = 16777216;            // iOS Safari refuses bigger canvases
+  var TAB_KEY = "file-converter-tab";
+
+  // ---------- small helpers ----------
+
+  function radio(name) {
+    var el = document.querySelector('input[name="' + name + '"]:checked');
+    return el ? el.value : "";
+  }
+
+  function head(file, n) {
+    return file.slice(0, n || 16).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+  }
+
+  var scripts = {};
+  function loadScript(src) {
+    if (!scripts[src]) {
+      scripts[src] = new Promise(function (resolve, reject) {
+        var s = document.createElement("script");
+        s.src = src; s.onload = resolve;
+        s.onerror = function () { delete scripts[src]; reject(new Error("load " + src)); };
+        document.head.appendChild(s);
+      });
+    }
+    return scripts[src];
+  }
+
+  function setStatus(el, text, isErr) {
+    el.textContent = text || "";
+    el.classList.toggle("err", !!isErr);
+  }
+
+  function errText(err) {
+    var m = err && (err.userMessage || err.message) || String(err);
+    return err && err.userMessage ? m : "轉不了：" + m;
+  }
+
+  function userError(msg) { var e = new Error(msg); e.userMessage = msg; return e; }
+
+  // ---------- tabs ----------
+
+  var TABS = ["image", "video", "pdf"];
+  function showTab(name) {
+    if (TABS.indexOf(name) < 0) name = "image";
+    TABS.forEach(function (t) {
+      $("tab-" + t).setAttribute("aria-selected", t === name ? "true" : "false");
+      $("pane-" + t).hidden = t !== name;
+    });
+    try { localStorage.setItem(TAB_KEY, name); } catch (e) {}
+  }
+  TABS.forEach(function (t) { $("tab-" + t).addEventListener("click", function () { showTab(t); }); });
+  try { showTab(localStorage.getItem(TAB_KEY) || "image"); } catch (e) { showTab("image"); }
+
+  // ---------- picking files ----------
+
+  // A drop zone (label wrapping a file input). onFiles gets a plain array of File.
+  function setupDrop(label, input, onFiles) {
+    input.addEventListener("change", function () {
+      var files = Array.prototype.slice.call(input.files || []);
+      input.value = "";
+      if (files.length) onFiles(files);
+    });
+    ["dragenter", "dragover"].forEach(function (ev) {
+      label.addEventListener(ev, function (e) { e.preventDefault(); label.classList.add("over"); });
+    });
+    ["dragleave", "drop"].forEach(function (ev) {
+      label.addEventListener(ev, function () { label.classList.remove("over"); });
+    });
+    label.addEventListener("drop", function (e) {
+      e.preventDefault();
+      var files = Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.files) || []);
+      if (!input.multiple) files = files.slice(0, 1);
+      if (files.length) onFiles(files);
+    });
+  }
+
+  // The list of picked files, with move up / down and remove when `reorder`.
+  function renderPicked(ul, list, reorder, onChange) {
+    ul.textContent = "";
+    list.forEach(function (f, i) {
+      var li = document.createElement("li");
+      var n = document.createElement("span"); n.className = "n"; n.textContent = (reorder ? (i + 1) + ". " : "") + f.name;
+      var s = document.createElement("span"); s.className = "s"; s.textContent = FC.formatBytes(f.size);
+      li.appendChild(n); li.appendChild(s);
+      function btn(text, label, disabled, fn) {
+        var b = document.createElement("button"); b.type = "button"; b.textContent = text; b.setAttribute("aria-label", label + "：" + f.name);
+        b.disabled = disabled; b.addEventListener("click", fn); li.appendChild(b);
+      }
+      if (reorder) {
+        btn("↑", "往上移", i === 0, function () { list.splice(i - 1, 0, list.splice(i, 1)[0]); onChange(); });
+        btn("↓", "往下移", i === list.length - 1, function () { list.splice(i + 1, 0, list.splice(i, 1)[0]); onChange(); });
+      }
+      btn("✕", "移除", false, function () { list.splice(i, 1); onChange(); });
+      ul.appendChild(li);
+    });
+  }
+
+  // ---------- results ----------
+
+  // One results area: a list of { name, blob } with download links, plus 打包下載 / 分享 for several.
+  function Results(ul, allbar) {
+    this.ul = ul; this.allbar = allbar; this.items = []; this.urls = [];
+  }
+  Results.prototype.clear = function () {
+    this.urls.forEach(function (u) { URL.revokeObjectURL(u); });
+    this.urls = []; this.items = []; this.ul.textContent = "";
+    if (this.allbar) { this.allbar.textContent = ""; this.allbar.hidden = true; }
+  };
+  Results.prototype.add = function (name, blob, note) {
+    var url = URL.createObjectURL(blob); this.urls.push(url);
+    this.items.push({ name: name, blob: blob });
+    var li = document.createElement("li");
+    var thumb;
+    if (/^image\//.test(blob.type)) { thumb = document.createElement("img"); thumb.src = url; thumb.alt = ""; }
+    else { thumb = document.createElement("span"); thumb.textContent = (FC.ext(name) || "?").toUpperCase(); }
+    thumb.className = "thumb";
+    var mid = document.createElement("div");
+    var n = document.createElement("div"); n.className = "n"; n.textContent = name;
+    var s = document.createElement("div"); s.className = "s"; s.textContent = FC.formatBytes(blob.size) + (note ? "・" + note : "");
+    mid.appendChild(n); mid.appendChild(s);
+    var a = document.createElement("a"); a.className = "dl"; a.href = url; a.download = name; a.textContent = "下載";
+    li.appendChild(thumb); li.appendChild(mid); li.appendChild(a);
+    if (/^(video|audio)\//.test(blob.type)) {
+      var media = document.createElement(/^video/.test(blob.type) ? "video" : "audio");
+      media.src = url; media.controls = true; media.preload = "metadata"; media.playsInline = true;
+      li.appendChild(media);
+    }
+    this.ul.appendChild(li);
+    this.renderAll();
+  };
+  Results.prototype.fail = function (name, msg) {
+    var li = document.createElement("li"); li.className = "bad";
+    var thumb = document.createElement("span"); thumb.className = "thumb"; thumb.textContent = "✕";
+    var mid = document.createElement("div");
+    var n = document.createElement("div"); n.className = "n"; n.textContent = name;
+    var s = document.createElement("div"); s.className = "s"; s.textContent = msg;
+    mid.appendChild(n); mid.appendChild(s);
+    li.appendChild(thumb); li.appendChild(mid); li.appendChild(document.createElement("span"));
+    this.ul.appendChild(li);
+  };
+  Results.prototype.renderAll = function () {
+    var self = this, bar = this.allbar;
+    if (!bar) return;
+    bar.textContent = "";
+    if (this.items.length < 2) { bar.hidden = true; return; }
+    bar.hidden = false;
+    var zip = document.createElement("button"); zip.type = "button"; zip.className = "ghost"; zip.textContent = "全部打包下載（ZIP）";
+    zip.addEventListener("click", function () { self.downloadZip(zip); });
+    bar.appendChild(zip);
+    var files = this.items.map(function (it) { return new File([it.blob], it.name, { type: it.blob.type }); });
+    if (navigator.canShare && navigator.canShare({ files: files })) {
+      var share = document.createElement("button"); share.type = "button"; share.className = "ghost"; share.textContent = "分享／存到相簿";
+      share.addEventListener("click", function () { navigator.share({ files: files }).catch(function () {}); });
+      bar.appendChild(share);
+    }
+  };
+  Results.prototype.downloadZip = function (btn) {
+    var self = this;
+    btn.disabled = true;
+    Promise.all(this.items.map(function (it) { return it.blob.arrayBuffer(); })).then(function (bufs) {
+      var data = FC.makeZip(self.items.map(function (it, i) { return { name: it.name, data: new Uint8Array(bufs[i]) }; }));
+      var url = URL.createObjectURL(new Blob([data], { type: "application/zip" }));
+      var a = document.createElement("a"); a.href = url; a.download = "轉換結果.zip";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    }).finally(function () { btn.disabled = false; });
+  };
+
+  // ---------- images: decode and encode ----------
+
+  // Returns something drawable with width / height (ImageBitmap or <img>). HEIC goes through heic-to when the
+  // browser can't read it itself (Safari can).
+  function decodeImage(file) {
+    return createImageBitmap(file).catch(function () {
+      return head(file, 16).then(function (h) {
+        if (FC.isHeic(file.name, file.type, h)) {
+          return loadScript("vendor/heic-to.js").then(function () {
+            return window.HeicTo({ blob: file, type: "bitmap" });
+          });
+        }
+        return new Promise(function (resolve, reject) {
+          var url = URL.createObjectURL(file), img = new Image();
+          img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
+          img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("decode")); };
+          img.src = url;
+        });
+      });
+    }).catch(function () {
+      throw userError("這個瀏覽器讀不了這張圖片");
+    });
+  }
+
+  var MIME = { jpg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", pdf: "application/pdf" };
+  var FMT_NAME = { jpg: "JPG", png: "PNG", webp: "WebP" };
+
+  function drawToCanvas(src, w, h, whiteBg) {
+    var c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    var ctx = c.getContext("2d");
+    if (whiteBg) { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); }
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(src, 0, 0, w, h);
+    return c;
+  }
+
+  function canvasToBlob(c, fmt, quality) {
+    return new Promise(function (resolve, reject) {
+      c.toBlob(function (b) {
+        if (!b) return reject(userError("存檔失敗，圖片可能太大"));
+        if (b.type !== MIME[fmt]) return reject(userError("這個瀏覽器不能存成 " + FMT_NAME[fmt]));
+        resolve(b);
+      }, MIME[fmt], quality);
+    });
+  }
+
+  // file -> { blob, scaled } in fmt, long side at most maxSide (0 = keep).
+  function convertImage(file, fmt, quality, maxSide) {
+    return decodeImage(file).then(function (src) {
+      var size = FC.fitSize(src.width, src.height, maxSide, MAX_PIXELS);
+      var c = drawToCanvas(src, size.w, size.h, fmt === "jpg");
+      if (src.close) src.close();
+      return canvasToBlob(c, fmt, fmt === "png" ? undefined : quality).then(function (blob) {
+        c.width = c.height = 0;
+        return { blob: blob, w: size.w, h: size.h, scaled: size.scaled };
+      });
+    });
+  }
+
+  // ---------- 圖片 tab ----------
+
+  var img = { list: [], results: new Results($("imgResults"), $("imgAll")) };
+  function imgChanged() {
+    renderPicked($("imgPicked"), img.list, false, imgChanged);
+    $("imgGo").disabled = !img.list.length;
+  }
+  setupDrop($("imgDrop"), $("imgFiles"), function (files) { img.list = img.list.concat(files); imgChanged(); });
+  function imgFmtChanged() { $("imgQualityBox").hidden = radio("imgFmt") === "png"; }
+  document.querySelectorAll('input[name="imgFmt"]').forEach(function (r) { r.addEventListener("change", imgFmtChanged); });
+  $("imgQuality").addEventListener("input", function () { $("imgQualityVal").textContent = this.value; });
+  imgFmtChanged();
+
+  $("imgGo").addEventListener("click", function () {
+    var fmt = radio("imgFmt"), q = +$("imgQuality").value / 100, max = +$("imgMax").value;
+    var files = img.list.slice(), names = FC.uniqueNames(files.map(function (f) { return FC.outName(f.name, fmt); }));
+    var ok = 0, bad = 0;
+    img.results.clear();
+    $("imgGo").disabled = true;
+    var chain = Promise.resolve();
+    files.forEach(function (f, i) {
+      chain = chain.then(function () {
+        setStatus($("imgStatus"), "轉換中 " + (i + 1) + " / " + files.length + "…");
+        return convertImage(f, fmt, q, max).then(function (r) {
+          ok++; img.results.add(names[i], r.blob, r.w + "×" + r.h + (r.scaled ? "（已縮小）" : ""));
+        }, function (err) { bad++; img.results.fail(f.name, errText(err)); });
+      });
+    });
+    chain.then(function () {
+      setStatus($("imgStatus"), "完成 " + ok + " 張" + (bad ? "，" + bad + " 張失敗" : ""), bad > 0 && ok === 0);
+      $("imgGo").disabled = !img.list.length;
+    });
+  });
+
+  // ---------- 影音 tab ----------
+
+  var vid = { file: null, ff: null, running: false, results: new Results($("vidResults"), null) };
+  function vidChanged() {
+    renderPicked($("vidPicked"), vid.file ? [vid.file] : [], false, function () { vid.file = null; vidChanged(); });
+    $("vidGo").disabled = !vid.file || vid.running;
+  }
+  setupDrop($("vidDrop"), $("vidFile"), function (files) { vid.file = files[0]; vidChanged(); });
+  function vidFmtChanged() {
+    var f = radio("vidFmt");
+    $("vidSizeBox").hidden = f === "mp3" || f === "gif";
+    $("gifBox").hidden = f !== "gif";
+  }
+  document.querySelectorAll('input[name="vidFmt"]').forEach(function (r) { r.addEventListener("change", vidFmtChanged); });
+  vidFmtChanged();
+
+  function vidBar(ratio) {
+    $("vidBar").hidden = ratio == null;
+    $("vidBar").firstElementChild.style.width = Math.round((ratio || 0) * 100) + "%";
+  }
+
+  // Fetch url once and keep it in the Cache API, so the 31 MB core downloads only the first time.
+  function cachedBlobURL(url, mime, onProgress) {
+    var cachePromise = (typeof caches !== "undefined" ? caches.open(FFMPEG_CACHE) : Promise.reject()).catch(function () { return null; });
+    return cachePromise.then(function (cache) {
+      return (cache ? cache.match(url) : Promise.resolve(null)).then(function (hit) {
+        if (hit) return hit.arrayBuffer();
+        return fetch(url).then(function (res) {
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          var total = +res.headers.get("content-length") || 0;
+          if (!res.body || !onProgress) return res.arrayBuffer();
+          var reader = res.body.getReader(), chunks = [], got = 0;
+          function pump() {
+            return reader.read().then(function (r) {
+              if (r.done) return;
+              chunks.push(r.value); got += r.value.length;
+              onProgress(got, total);
+              return pump();
+            });
+          }
+          return pump().then(function () {
+            var out = new Uint8Array(got), pos = 0;
+            chunks.forEach(function (c) { out.set(c, pos); pos += c.length; });
+            return out.buffer;
+          });
+        }).then(function (buf) {
+          if (cache) cache.put(url, new Response(buf.slice(0), { headers: { "content-type": mime } })).catch(function () {});
+          return buf;
+        });
+      });
+    }).then(function (buf) { return URL.createObjectURL(new Blob([buf], { type: mime })); });
+  }
+
+  function getFFmpeg() {
+    if (vid.ff) return Promise.resolve(vid.ff);
+    setStatus($("vidStatus"), "準備轉檔程式…");
+    return import(abs("vendor/ffmpeg/index.js")).then(function (mod) {
+      return cachedBlobURL(FFMPEG_CORE + "ffmpeg-core.js", "text/javascript").then(function (coreURL) {
+        return cachedBlobURL(FFMPEG_CORE + "ffmpeg-core.wasm", "application/wasm", function (got, total) {
+          setStatus($("vidStatus"), "下載轉檔程式 " + FC.formatBytes(got) + (total ? " / " + FC.formatBytes(total) : "") + "（只有第一次）");
+          vidBar(total ? got / total : null);
+        }).then(function (wasmURL) {
+          var ff = new mod.FFmpeg();
+          return ff.load({ coreURL: coreURL, wasmURL: wasmURL }).then(function () { vid.ff = ff; return ff; });
+        });
+      });
+    }).catch(function (err) {
+      if (err && err.userMessage) throw err;
+      throw userError("轉檔程式載入失敗，請確認有網路再試一次");
+    });
+  }
+
+  $("vidGo").addEventListener("click", function () {
+    var file = vid.file, fmt = radio("vidFmt");
+    var start = FC.parseTime($("vidStart").value), len = FC.parseTime($("vidLen").value);
+    if (start === null || len === null) { setStatus($("vidStatus"), "開始時間或長度看不懂，請填秒數或像 1:05 這樣", true); return; }
+    vid.results.clear();
+    vid.running = true; $("vidGo").disabled = true; $("vidCancel").hidden = false;
+    vidBar(0);
+    var outName = FC.outName(file.name, fmt), duration = null, lastLines = [], ff;
+    var onLog = function (e) {
+      var d = FC.parseDuration(e.message);
+      if (d != null && duration == null) duration = d;
+      lastLines.push(e.message); if (lastLines.length > 8) lastLines.shift();
+    };
+    var onProgress = function (e) {
+      var total = len > 0 ? len : (duration != null ? Math.max(0, duration - (start || 0)) : null);
+      var r = FC.progressRatio(e.time, total);
+      if (r == null && e.progress >= 0 && e.progress <= 1) r = e.progress;
+      if (r != null) { vidBar(r); setStatus($("vidStatus"), "轉換中 " + Math.round(r * 100) + "%"); }
+    };
+    var inDir = "/in", inPath = inDir + "/" + FC.ffmpegInputName(file.name), out = "output." + fmt, mounted = false;
+    getFFmpeg().then(function (f) {
+      ff = f;
+      if (!vid.running) throw userError("已取消");
+      setStatus($("vidStatus"), "轉換中…");
+      ff.on("log", onLog); ff.on("progress", onProgress);
+      return ff.createDir(inDir).catch(function () {}).then(function () {
+        // WORKERFS reads the File where it is instead of copying it into memory first.
+        return ff.mount("WORKERFS", { files: [new File([file], FC.ffmpegInputName(file.name), { type: file.type })] }, inDir);
+      }).then(function () {
+        mounted = true;
+        return ff.exec(FC.videoArgs({
+          input: inPath, output: out, format: fmt, height: +$("vidSize").value,
+          start: start, duration: len, gifWidth: +$("gifWidth").value, gifFps: +$("gifFps").value
+        }));
+      }).then(function (code) {
+        if (code !== 0) {
+          var tail = lastLines.join("\n");
+          if (/does not contain any stream|Output file .* does not contain|matches no streams/i.test(tail)) throw userError(fmt === "mp3" ? "這個檔案沒有聲音" : "這個檔案裡沒有可以轉的影像或聲音");
+          if (/Invalid data found|could not find codec|Unknown format/i.test(tail)) throw userError("讀不了這個檔案的格式");
+          throw userError("轉換失敗（代碼 " + code + "）");
+        }
+        return ff.readFile(out);
+      }).then(function (data) {
+        if (!data || !data.length) throw userError("轉出來是空的，可能開始時間超過影片長度");
+        vid.results.add(outName, new Blob([data], { type: FC.VIDEO_OUT[fmt] }));
+        setStatus($("vidStatus"), "完成");
+        vidBar(1);
+        return ff.deleteFile(out).catch(function () {});
+      });
+    }).catch(function (err) {
+      vidBar(null);
+      if (vid.running) setStatus($("vidStatus"), errText(err), true);
+    }).finally(function () {
+      if (ff && vid.ff === ff) {
+        ff.off("log", onLog); ff.off("progress", onProgress);
+        if (mounted) ff.unmount(inDir).catch(function () {});
+      }
+      vid.running = false; $("vidCancel").hidden = true; vidChanged();
+    });
+  });
+
+  $("vidCancel").addEventListener("click", function () {
+    vid.running = false;
+    if (vid.ff) { try { vid.ff.terminate(); } catch (e) {} vid.ff = null; }
+    vidBar(null);
+    setStatus($("vidStatus"), "已取消");
+    $("vidCancel").hidden = true;
+    vidChanged();
+  });
+
+  // ---------- PDF tab ----------
+
+  var pdfResults = new Results($("pdfResults"), $("pdfAll"));
+  var MODES = ["img2pdf", "pdf2img", "merge"];
+  document.querySelectorAll("#pane-pdf .seg button[data-mode]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      MODES.forEach(function (m) { $("mode-" + m).hidden = m !== b.dataset.mode; });
+      document.querySelectorAll("#pane-pdf .seg button[data-mode]").forEach(function (o) { o.setAttribute("aria-pressed", o === b ? "true" : "false"); });
+      setStatus($("pdfStatus"), "");
+    });
+  });
+
+  function loadPdfLib() { return loadScript("vendor/pdf-lib.min.js").then(function () { return window.PDFLib; }); }
+
+  var pdfjsPromise = null;
+  function loadPdfjs() {
+    if (!pdfjsPromise) {
+      pdfjsPromise = import(abs("vendor/pdfjs/pdf.min.mjs")).then(function (m) {
+        m.GlobalWorkerOptions.workerSrc = abs("vendor/pdfjs/pdf.worker.min.mjs");
+        return m;
+      }, function (e) { pdfjsPromise = null; throw e; });
+    }
+    return pdfjsPromise;
+  }
+
+  function busy(btn, on) { btn.disabled = on; }
+
+  // 圖片合成 PDF
+  var i2p = { list: [] };
+  function i2pChanged() { renderPicked($("i2pPicked"), i2p.list, true, i2pChanged); $("i2pGo").disabled = !i2p.list.length; }
+  setupDrop($("i2pDrop"), $("i2pFiles"), function (files) { i2p.list = i2p.list.concat(files); i2pChanged(); });
+  $("i2pGo").addEventListener("click", function () {
+    var files = i2p.list.slice(), mode = radio("i2pPage");
+    pdfResults.clear(); busy($("i2pGo"), true);
+    var images = [], chain = loadPdfLib();
+    files.forEach(function (f, i) {
+      chain = chain.then(function () {
+        setStatus($("pdfStatus"), "處理圖片 " + (i + 1) + " / " + files.length + "…");
+        // Re-encode every picture as JPEG: turns EXIF rotation, HEIC, WebP, GIF into something pdf-lib embeds the right way up.
+        return convertImage(f, "jpg", 0.92, 4096).then(function (r) {
+          return r.blob.arrayBuffer().then(function (b) { images.push({ bytes: new Uint8Array(b), kind: "jpg", width: r.w, height: r.h }); });
+        }, function (err) { throw userError(f.name + "：" + errText(err)); });
+      });
+    });
+    chain.then(function () {
+      setStatus($("pdfStatus"), "產生 PDF…");
+      return FC.imagesToPdf(window.PDFLib, images, mode);
+    }).then(function (bytes) {
+      var name = files.length === 1 ? FC.outName(files[0].name, "pdf") : FC.baseName(files[0].name) + " 等" + files.length + "張.pdf";
+      pdfResults.add(name, new Blob([bytes], { type: MIME.pdf }), files.length + " 頁");
+      setStatus($("pdfStatus"), "完成");
+    }).catch(function (err) { setStatus($("pdfStatus"), errText(err), true); })
+      .finally(function () { busy($("i2pGo"), !i2p.list.length); });
+  });
+
+  // PDF 轉圖片
+  var p2i = { file: null };
+  function p2iChanged() {
+    renderPicked($("p2iPicked"), p2i.file ? [p2i.file] : [], false, function () { p2i.file = null; p2iChanged(); });
+    $("p2iGo").disabled = !p2i.file;
+  }
+  setupDrop($("p2iDrop"), $("p2iFile"), function (files) { p2i.file = files[0]; p2iChanged(); });
+  $("p2iGo").addEventListener("click", function () {
+    var file = p2i.file, fmt = radio("p2iFmt"), scale = +$("p2iScale").value, doc;
+    pdfResults.clear(); busy($("p2iGo"), true);
+    setStatus($("pdfStatus"), "讀取 PDF…");
+    Promise.all([loadPdfjs(), file.arrayBuffer()]).then(function (r) {
+      return r[0].getDocument({ data: new Uint8Array(r[1]), isEvalSupported: false }).promise.catch(function (err) {
+        if (err && err.name === "PasswordException") throw userError("這份 PDF 有密碼，目前還不能處理");
+        throw userError("讀不了這份 PDF");
+      });
+    }).then(function (d) {
+      doc = d;
+      var pages = FC.parsePageRange($("p2iPages").value, doc.numPages);
+      if (!pages) throw userError("頁數看不懂，這份 PDF 有 " + doc.numPages + " 頁，可以填像 1-3,5 這樣");
+      var chain = Promise.resolve();
+      pages.forEach(function (p, i) {
+        chain = chain.then(function () {
+          setStatus($("pdfStatus"), "轉換第 " + p + " 頁（" + (i + 1) + " / " + pages.length + "）…");
+          return doc.getPage(p).then(function (page) {
+            var vp = page.getViewport({ scale: scale });
+            var size = FC.fitSize(vp.width, vp.height, 0, MAX_PIXELS);
+            if (size.scaled) vp = page.getViewport({ scale: scale * size.w / vp.width });
+            var c = document.createElement("canvas");
+            c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+            var ctx = c.getContext("2d");
+            ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+            return page.render({ canvas: c, canvasContext: ctx, viewport: vp }).promise.then(function () {
+              return canvasToBlob(c, fmt, fmt === "jpg" ? 0.92 : undefined);
+            }).then(function (blob) {
+              pdfResults.add(FC.outName(file.name, fmt, "-p" + p), blob, c.width + "×" + c.height);
+              c.width = c.height = 0;
+              page.cleanup();
+            });
+          });
+        });
+      });
+      return chain.then(function () { setStatus($("pdfStatus"), "完成 " + pages.length + " 頁"); });
+    }).catch(function (err) { setStatus($("pdfStatus"), errText(err), true); })
+      .finally(function () {
+        busy($("p2iGo"), !p2i.file);
+        if (doc) { try { Promise.resolve(doc.destroy()).catch(function () {}); } catch (e) {} }
+      });
+  });
+
+  // 合併 PDF
+  var mrg = { list: [] };
+  function mrgChanged() { renderPicked($("mrgPicked"), mrg.list, true, mrgChanged); $("mrgGo").disabled = mrg.list.length < 2; }
+  setupDrop($("mrgDrop"), $("mrgFiles"), function (files) { mrg.list = mrg.list.concat(files); mrgChanged(); });
+  $("mrgGo").addEventListener("click", function () {
+    var files = mrg.list.slice();
+    pdfResults.clear(); busy($("mrgGo"), true);
+    setStatus($("pdfStatus"), "合併中…");
+    Promise.all([loadPdfLib()].concat(files.map(function (f) { return f.arrayBuffer(); }))).then(function (r) {
+      return FC.mergePdfs(r[0], r.slice(1).map(function (b) { return new Uint8Array(b); }));
+    }).then(function (res) {
+      pdfResults.add(FC.baseName(files[0].name) + "-合併.pdf", new Blob([res.bytes], { type: MIME.pdf }), res.pages + " 頁");
+      setStatus($("pdfStatus"), "完成，共 " + res.pages + " 頁");
+    }).catch(function (err) {
+      if (err && err.index != null) {
+        var n = files[err.index].name;
+        err = userError(err.message === "encrypted" ? n + " 有密碼，目前還不能合併" : n + " 讀不了，可能不是 PDF 或檔案壞了");
+      }
+      setStatus($("pdfStatus"), errText(err), true);
+    }).finally(function () { busy($("mrgGo"), mrg.list.length < 2); });
+  });
+
+  // ---------- offline ----------
+
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(function () {});
+})();

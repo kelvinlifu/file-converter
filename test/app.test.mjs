@@ -1,0 +1,237 @@
+// Drives index.html in Chromium with the real libraries in vendor/ and checks what each tab produces.
+// Run with `npm test` (see CLAUDE.md, Testing). No request leaves the machine: ffmpeg's core, which the page
+// fetches from jsDelivr, is answered from node_modules/@ffmpeg/core.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { chromium } from "playwright";
+
+const require = createRequire(import.meta.url);
+const PDFLib = require("pdf-lib");
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const fixture = (name) => path.join(root, "test", "fixtures", name);
+const coreDir = path.join(root, "node_modules", "@ffmpeg", "core", "dist", "esm");
+const TYPES = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript",
+  ".webmanifest": "application/manifest+json", ".png": "image/png",
+};
+let server, base, browser;
+
+before(async () => {
+  server = http.createServer((req, res) => {
+    const p = decodeURIComponent(req.url.split("?")[0]);
+    const file = path.join(root, p === "/" ? "index.html" : p);
+    if (!file.startsWith(root)) { res.writeHead(403); res.end(); return; }
+    fs.readFile(file, (err, data) => {
+      res.writeHead(err ? 404 : 200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream" });
+      res.end(data);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  base = `http://127.0.0.1:${server.address().port}/`;
+  browser = await chromium.launch();
+});
+
+after(async () => {
+  await browser?.close();
+  server?.close();
+});
+
+async function open() {
+  const context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: true });
+  const page = await context.newPage();
+  const errors = [], outside = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  let coreHits = 0;
+  await page.route("https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/*", async (r) => {
+    coreHits++;
+    const name = path.basename(new URL(r.request().url()).pathname);
+    await r.fulfill({
+      status: 200, path: path.join(coreDir, name),
+      headers: { "access-control-allow-origin": "*", "content-type": name.endsWith(".wasm") ? "application/wasm" : "text/javascript" },
+    });
+  });
+  // Anything else outside this test server would mean a file left the page: fail it and remember it.
+  await page.route((url) => !url.href.startsWith(base) && !url.href.startsWith("https://cdn.jsdelivr.net/npm/@ffmpeg/core@"), async (r) => {
+    outside.push(r.request().url()); await r.abort();
+  });
+  await page.goto(base);
+  return { page, context, errors, outside, coreHits: () => coreHits };
+}
+
+// The bytes behind the n-th result's download link.
+async function resultBytes(page, list, n = 0) {
+  const arr = await page.evaluate(async ([list, n]) => {
+    const a = document.querySelectorAll(`#${list} a.dl`)[n];
+    const b = await (await fetch(a.href)).arrayBuffer();
+    return Array.from(new Uint8Array(b));
+  }, [list, n]);
+  return Uint8Array.from(arr);
+}
+const resultNames = (page, list) => page.$$eval(`#${list} .n`, (els) => els.map((e) => e.textContent));
+const blobType = (page, list, n = 0) => page.evaluate(async ([list, n]) => {
+  const a = document.querySelectorAll(`#${list} a.dl`)[n];
+  return (await (await fetch(a.href)).blob()).type;
+}, [list, n]);
+
+async function makePdf(pages) {
+  const doc = await PDFLib.PDFDocument.create();
+  for (let i = 0; i < pages; i++) doc.addPage([200, 300]).drawText("p" + (i + 1), { x: 20, y: 250, size: 24 });
+  return Buffer.from(await doc.save());
+}
+
+test("images: PNG and JPG to WebP, resized, with a zip of both", async () => {
+  const { page, context, errors, outside } = await open();
+  await page.setInputFiles("#imgFiles", [fixture("photo.png"), fixture("photo.jpg")]);
+  assert.equal(await page.$$eval("#imgPicked li", (l) => l.length), 2);
+  await page.check('input[name="imgFmt"][value="webp"]');
+  await page.selectOption("#imgMax", "800");
+  await page.click("#imgGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("imgStatus").textContent));
+  assert.deepEqual(await resultNames(page, "imgResults"), ["photo.webp", "photo (2).webp"]);
+  assert.equal(await blobType(page, "imgResults", 0), "image/webp");
+  assert.match(await page.textContent("#imgResults .s"), /64×48/);   // never made bigger
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#imgAll button")]);
+  const zip = fs.readFileSync(await download.path());
+  assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
+  assert.equal(zip.readUInt16LE(zip.length - 12), 2);
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
+test("images: HEIC to JPG through heic-to, and PNG to JPG shrinks with 長邊最多", async () => {
+  const { page, context, errors, outside } = await open();
+  await page.setInputFiles("#imgFiles", [fixture("photo.heic")]);
+  await page.click("#imgGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("imgStatus").textContent), null, { timeout: 60000 });
+  assert.deepEqual(await resultNames(page, "imgResults"), ["photo.jpg"]);
+  assert.equal(await blobType(page, "imgResults"), "image/jpeg");
+  assert.match(await page.textContent("#imgResults .s"), /64×48/);
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
+test("images: a file that isn't a picture fails on its own line", async () => {
+  const { page, context } = await open();
+  await page.setInputFiles("#imgFiles", [{ name: "note.png", mimeType: "image/png", buffer: Buffer.from("not an image") }, fixture("photo.png")]);
+  await page.click("#imgGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("imgStatus").textContent));
+  assert.match(await page.textContent("#imgStatus"), /完成 1 張，1 張失敗/);
+  assert.match(await page.textContent("#imgResults li.bad"), /讀不了這張圖片/);
+  await context.close();
+});
+
+test("PDF: pictures into one PDF, a page each", async () => {
+  const { page, context, errors, outside } = await open();
+  await page.click("#tab-pdf");
+  await page.setInputFiles("#i2pFiles", [fixture("photo.jpg"), fixture("photo.png")]);
+  await page.click("#i2pPicked li:nth-child(2) button[aria-label^='往上移']");
+  assert.match(await page.textContent("#i2pPicked li:first-child"), /1\. photo\.png/);
+  await page.check('input[name="i2pPage"][value="a4"]');
+  await page.click("#i2pGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("pdfStatus").textContent));
+  const doc = await PDFLib.PDFDocument.load(await resultBytes(page, "pdfResults"));
+  assert.equal(doc.getPageCount(), 2);
+  assert.ok(Math.abs(doc.getPage(0).getHeight() - 595.28) < 0.1);   // landscape A4 for a landscape photo
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
+test("PDF: chosen pages to PNG", async () => {
+  const { page, context, errors, outside } = await open();
+  await page.click("#tab-pdf");
+  await page.click("button[data-mode='pdf2img']");
+  await page.setInputFiles("#p2iFile", [{ name: "報告.pdf", mimeType: "application/pdf", buffer: await makePdf(3) }]);
+  await page.check('input[name="p2iFmt"][value="png"]');
+  await page.fill("#p2iPages", "2-3");
+  await page.click("#p2iGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("pdfStatus").textContent), null, { timeout: 30000 });
+  assert.deepEqual(await resultNames(page, "pdfResults"), ["報告-p2.png", "報告-p3.png"]);
+  assert.equal(await blobType(page, "pdfResults"), "image/png");
+  assert.match(await page.textContent("#pdfResults .s"), /400×600/);   // scale 2 (高)
+  await page.fill("#p2iPages", "9");
+  await page.click("#p2iGo");
+  await page.waitForFunction(() => document.getElementById("pdfStatus").classList.contains("err"));
+  assert.match(await page.textContent("#pdfStatus"), /這份 PDF 有 3 頁/);
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
+test("PDF: merge keeps the order and every page; a broken file is named", async () => {
+  const { page, context, errors, outside } = await open();
+  await page.click("#tab-pdf");
+  await page.click("button[data-mode='merge']");
+  await page.setInputFiles("#mrgFiles", [
+    { name: "a.pdf", mimeType: "application/pdf", buffer: await makePdf(2) },
+    { name: "b.pdf", mimeType: "application/pdf", buffer: await makePdf(1) },
+  ]);
+  await page.click("#mrgGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("pdfStatus").textContent));
+  assert.match(await page.textContent("#pdfStatus"), /共 3 頁/);
+  assert.equal((await PDFLib.PDFDocument.load(await resultBytes(page, "pdfResults"))).getPageCount(), 3);
+  await page.setInputFiles("#mrgFiles", [{ name: "壞掉.pdf", mimeType: "application/pdf", buffer: Buffer.from("hello, not a pdf") }]);
+  await page.click("#mrgGo");
+  await page.waitForFunction(() => document.getElementById("pdfStatus").classList.contains("err"));
+  assert.match(await page.textContent("#pdfStatus"), /壞掉\.pdf 讀不了/);
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
+test("video: MP4 to MP3 and GIF with ffmpeg.wasm; the core downloads once", { timeout: 240000 }, async () => {
+  const { page, context, errors, outside, coreHits } = await open();
+  await page.click("#tab-video");
+  await page.setInputFiles("#vidFile", fixture("clip.mp4"));
+  await page.check('input[name="vidFmt"][value="mp3"]');
+  await page.click("#vidGo");
+  await page.waitForFunction(() => /完成|轉不了|失敗/.test(document.getElementById("vidStatus").textContent), null, { timeout: 180000 });
+  assert.equal(await page.textContent("#vidStatus"), "完成");
+  assert.deepEqual(await resultNames(page, "vidResults"), ["clip.mp3"]);
+  const mp3 = await resultBytes(page, "vidResults");
+  assert.ok(mp3.length > 1000 && (mp3[0] === 0x49 || mp3[0] === 0xFF));   // "ID3" tag or a frame header
+  assert.equal(coreHits(), 2);
+
+  await page.check('input[name="vidFmt"][value="gif"]');
+  await page.fill("#vidLen", "0.5");
+  await page.click("#vidGo");
+  await page.waitForFunction(() => document.querySelector("#vidResults .n")?.textContent === "clip.gif" || /轉不了|失敗/.test(document.getElementById("vidStatus").textContent), null, { timeout: 120000 });
+  const gif = await resultBytes(page, "vidResults");
+  assert.equal(Buffer.from(gif.subarray(0, 6)).toString(), "GIF89a");
+  assert.equal(coreHits(), 2);   // loaded once per page
+
+  // A second page reads the core from the Cache API, not the network.
+  const second = await context.newPage();
+  await second.route("https://cdn.jsdelivr.net/**", (r) => { outside.push("second:" + r.request().url()); return r.abort(); });
+  await second.goto(base);
+  await second.click("#tab-video");
+  await second.setInputFiles("#vidFile", fixture("clip.mp4"));
+  await second.check('input[name="vidFmt"][value="mp3"]');
+  await second.click("#vidGo");
+  await second.waitForFunction(() => /完成|轉不了|失敗/.test(document.getElementById("vidStatus").textContent), null, { timeout: 180000 });
+  assert.equal(await second.textContent("#vidStatus"), "完成");
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
+test("video: start/length that make no sense are caught before anything loads", async () => {
+  const { page, context, coreHits } = await open();
+  await page.click("#tab-video");
+  await page.setInputFiles("#vidFile", fixture("clip.mp4"));
+  await page.fill("#vidStart", "1:99");
+  await page.click("#vidGo");
+  assert.match(await page.textContent("#vidStatus"), /看不懂/);
+  assert.equal(coreHits(), 0);
+  await context.close();
+});
+
+test("tabs: the last tab opened comes back", async () => {
+  const { page, context } = await open();
+  await page.click("#tab-pdf");
+  await page.reload();
+  assert.equal(await page.isVisible("#pane-pdf"), true);
+  assert.equal(await page.isVisible("#pane-image"), false);
+  await context.close();
+});

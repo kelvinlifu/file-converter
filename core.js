@@ -1,0 +1,280 @@
+// Pure helpers shared by the page (window.FC) and the node tests (require). No DOM here.
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.FC = factory();
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  // ---------- names and sizes ----------
+
+  function ext(name) {
+    var m = /\.([^./\\]+)$/.exec(name || "");
+    return m ? m[1].toLowerCase() : "";
+  }
+
+  function baseName(name) {
+    var n = String(name || "").replace(/^.*[\\/]/, "");
+    var stem = n.replace(/\.[^.]+$/, "");
+    return stem || n || "檔案";
+  }
+
+  // "IMG_1.HEIC" + "jpg" -> "IMG_1.jpg"; suffix goes before the extension ("doc-p3.png").
+  function outName(name, newExt, suffix) {
+    return baseName(name) + (suffix || "") + "." + newExt;
+  }
+
+  // Same name twice in one batch gets " (2)", " (3)" so downloads and zip entries don't collide.
+  function uniqueNames(names) {
+    var seen = {};
+    return names.map(function (n) {
+      var key = n.toLowerCase();
+      if (!seen[key]) { seen[key] = 1; return n; }
+      var m = /^(.*?)(\.[^.]*)?$/.exec(n);
+      var i = ++seen[key], cand;
+      do { cand = m[1] + " (" + i + ")" + (m[2] || ""); i++; } while (seen[cand.toLowerCase()]);
+      seen[cand.toLowerCase()] = 1;
+      return cand;
+    });
+  }
+
+  function formatBytes(n) {
+    if (!(n >= 0)) return "";
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB";
+    if (n < 1024 * 1024 * 1024) return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
+    return (n / 1073741824).toFixed(1) + " GB";
+  }
+
+  // ---------- file kinds ----------
+
+  var HEIF_BRANDS = ["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1", "avci"];
+
+  // head: the first bytes of the file (Uint8Array, 12+ bytes), optional.
+  function isHeic(name, type, head) {
+    if (/^image\/hei[cf]/.test(type || "")) return true;
+    if (head && head.length >= 12 &&
+        head[4] === 0x66 && head[5] === 0x74 && head[6] === 0x79 && head[7] === 0x70) {   // "ftyp"
+      var brand = String.fromCharCode(head[8], head[9], head[10], head[11]);
+      if (HEIF_BRANDS.indexOf(brand) >= 0) return true;
+    }
+    var e = ext(name);
+    return e === "heic" || e === "heif";
+  }
+
+  function isPdf(name, type, head) {
+    if (type === "application/pdf") return true;
+    if (head && head.length >= 4 && head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46) return true; // %PDF
+    return ext(name) === "pdf";
+  }
+
+  // ---------- sizes ----------
+
+  // Scale (w, h) down so the long side is at most maxSide and the area at most maxPixels; never up.
+  function fitSize(w, h, maxSide, maxPixels) {
+    var s = 1;
+    if (maxSide > 0 && Math.max(w, h) > maxSide) s = maxSide / Math.max(w, h);
+    if (maxPixels > 0 && w * h * s * s > maxPixels) s = Math.sqrt(maxPixels / (w * h));
+    return { w: Math.max(1, Math.round(w * s)), h: Math.max(1, Math.round(h * s)), scaled: s < 1 };
+  }
+
+  // ---------- parsing what people type ----------
+
+  // "" -> all pages; "1-3, 5" -> [1,2,3,5]; "3-" -> 3..total. Returns null when it doesn't make sense.
+  function parsePageRange(text, total) {
+    var t = String(text || "").replace(/[\uFF10-\uFF19]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+      .replace(/[，、]/g, ",").replace(/[－～~—]/g, "-").replace(/\s+/g, "");
+    var out = [], seen = {};
+    function add(p) { if (!seen[p]) { seen[p] = 1; out.push(p); } }
+    if (!t || t === "全部") { for (var i = 1; i <= total; i++) add(i); return out; }
+    var parts = t.split(",");
+    for (var j = 0; j < parts.length; j++) {
+      var p = parts[j];
+      if (!p) continue;
+      var m = /^(\d+)(?:-(\d*))?$/.exec(p);
+      if (!m) return null;
+      var a = +m[1], b = m[2] === undefined ? a : (m[2] === "" ? total : +m[2]);
+      if (a < 1 || b < a || a > total) return null;
+      if (b > total) b = total;
+      for (var k = a; k <= b; k++) add(k);
+    }
+    return out.length ? out : null;
+  }
+
+  // "90", "1:30", "1:02:03.5" -> seconds; "" -> undefined; nonsense -> null.
+  function parseTime(text) {
+    var t = String(text == null ? "" : text).trim().replace(/：/g, ":").replace(/[\uFF10-\uFF19]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); });
+    if (!t) return undefined;
+    if (!/^\d+(\.\d+)?$|^\d+:[0-5]?\d(\.\d+)?$|^\d+:[0-5]?\d:[0-5]?\d(\.\d+)?$/.test(t)) return null;
+    var s = 0;
+    t.split(":").forEach(function (x) { s = s * 60 + parseFloat(x); });
+    return s;
+  }
+
+  // ---------- ffmpeg ----------
+
+  var VIDEO_OUT = { mp4: "video/mp4", webm: "video/webm", gif: "image/gif", mp3: "audio/mpeg" };
+
+  // opts: { input, output, format: mp4|webm|gif|mp3, height: 0|1080|720|480, start, duration, gifWidth, gifFps }
+  function videoArgs(opts) {
+    var a = [];
+    if (opts.start > 0) a.push("-ss", String(opts.start));
+    a.push("-i", opts.input);
+    if (opts.duration > 0) a.push("-t", String(opts.duration));
+    var h = opts.height > 0 ? opts.height : 0;
+    var scale = h ? "scale=-2:'min(" + h + ",ih)'" : "";
+    switch (opts.format) {
+      case "mp4":
+        if (scale) a.push("-vf", scale);
+        a.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+               "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart");
+        break;
+      case "webm":
+        if (scale) a.push("-vf", scale);
+        a.push("-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1500k",
+               "-c:a", "libopus", "-b:a", "96k");
+        break;
+      case "gif":
+        var w = opts.gifWidth > 0 ? opts.gifWidth : 480, fps = opts.gifFps > 0 ? opts.gifFps : 10;
+        a.push("-vf", "fps=" + fps + ",scale='min(" + w + ",iw)':-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer",
+               "-an", "-loop", "0");
+        break;
+      case "mp3":
+        a.push("-vn", "-c:a", "libmp3lame", "-q:a", "2");
+        break;
+      default:
+        throw new Error("unknown format " + opts.format);
+    }
+    a.push("-y", opts.output);
+    return a;
+  }
+
+  // Input name inside ffmpeg's in-memory file system: keep a safe extension so the demuxer can guess.
+  function ffmpegInputName(name) {
+    var e = ext(name).replace(/[^a-z0-9]/g, "");
+    return "input" + (e ? "." + e : "");
+  }
+
+  // ffmpeg's progress for -t / -ss runs against the whole file, so turn its time (microseconds) into 0..1 ourselves.
+  function progressRatio(timeUs, total) {
+    if (!(total > 0) || !(timeUs >= 0)) return null;
+    return Math.max(0, Math.min(1, timeUs / 1e6 / total));
+  }
+
+  // "Duration: 00:01:02.50," in ffmpeg's log -> 62.5
+  function parseDuration(line) {
+    var m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(line || "");
+    return m ? (+m[1]) * 3600 + (+m[2]) * 60 + parseFloat(m[3]) : null;
+  }
+
+  // ---------- zip (store only: images and PDFs are already compressed) ----------
+
+  var CRC_TABLE = (function () {
+    var t = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function crc32(bytes) {
+    var c = 0xFFFFFFFF;
+    for (var i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function utf8(s) {
+    if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(s);
+    return new Uint8Array(Buffer.from(s, "utf8"));
+  }
+
+  // entries: [{ name, data: Uint8Array }]; date: a Date for every entry (default now). Returns Uint8Array.
+  function makeZip(entries, date) {
+    var d = date || new Date();
+    var dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | Math.floor(d.getSeconds() / 2);
+    var dosDate = ((Math.max(1980, d.getFullYear()) - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+    var parts = [], central = [], offset = 0;
+    entries.forEach(function (e) {
+      var name = utf8(e.name), data = e.data, crc = crc32(data);
+      var lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+      lh.setUint16(10, dosTime, true); lh.setUint16(12, dosDate, true); lh.setUint32(14, crc, true);
+      lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+      var ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true);
+      ch.setUint16(12, dosTime, true); ch.setUint16(14, dosDate, true); ch.setUint32(16, crc, true);
+      ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, name.length, true);
+      ch.setUint16(30, 0, true); ch.setUint16(32, 0, true); ch.setUint16(34, 0, true); ch.setUint16(36, 0, true); ch.setUint32(38, 0, true);
+      ch.setUint32(42, offset, true);
+      parts.push(new Uint8Array(lh.buffer), name, data);
+      central.push(new Uint8Array(ch.buffer), name);
+      offset += 30 + name.length + data.length;
+    });
+    var cdSize = central.reduce(function (s, p) { return s + p.length; }, 0);
+    var end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true);
+    end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+    var all = parts.concat(central, [new Uint8Array(end.buffer)]);
+    var out = new Uint8Array(offset + cdSize + 22), pos = 0;
+    all.forEach(function (p) { out.set(p, pos); pos += p.length; });
+    return out;
+  }
+
+  // ---------- PDF (pdf-lib passed in, so node tests can use the npm copy) ----------
+
+  var A4 = [595.28, 841.89];
+
+  // images: [{ bytes: Uint8Array, kind: "jpg"|"png", width, height }]; mode "fit" (page shaped like the image,
+  // long side as long as A4's) or "a4" (A4, turned to match the image, image centered with a margin).
+  function imagesToPdf(PDFLib, images, mode) {
+    return PDFLib.PDFDocument.create().then(function (doc) {
+      var chain = Promise.resolve();
+      images.forEach(function (im) {
+        chain = chain.then(function () {
+          return im.kind === "png" ? doc.embedPng(im.bytes) : doc.embedJpg(im.bytes);
+        }).then(function (img) {
+          var land = im.width > im.height, pw, ph, x, y, w, h;
+          if (mode === "a4") {
+            pw = land ? A4[1] : A4[0]; ph = land ? A4[0] : A4[1];
+            var margin = 24, s = Math.min((pw - 2 * margin) / im.width, (ph - 2 * margin) / im.height);
+            w = im.width * s; h = im.height * s; x = (pw - w) / 2; y = (ph - h) / 2;
+          } else {
+            var k = A4[1] / Math.max(im.width, im.height);
+            pw = w = im.width * k; ph = h = im.height * k; x = 0; y = 0;
+          }
+          doc.addPage([pw, ph]).drawImage(img, { x: x, y: y, width: w, height: h });
+        });
+      });
+      return chain.then(function () { return doc.save(); });
+    });
+  }
+
+  // list: [Uint8Array]; returns { bytes, pages }. A file that can't be read throws an Error with .index set.
+  function mergePdfs(PDFLib, list) {
+    return PDFLib.PDFDocument.create().then(function (out) {
+      var chain = Promise.resolve(), pages = 0;
+      list.forEach(function (bytes, i) {
+        chain = chain.then(function () {
+          return PDFLib.PDFDocument.load(bytes).catch(function (err) {
+            var e = new Error(/encrypt/i.test(String(err && err.message)) ? "encrypted" : "unreadable");
+            e.index = i; throw e;
+          });
+        }).then(function (src) {
+          return out.copyPages(src, src.getPageIndices());
+        }).then(function (copied) {
+          copied.forEach(function (p) { out.addPage(p); });
+          pages += copied.length;
+        });
+      });
+      return chain.then(function () { return out.save(); }).then(function (b) { return { bytes: b, pages: pages }; });
+    });
+  }
+
+  return {
+    ext: ext, baseName: baseName, outName: outName, uniqueNames: uniqueNames, formatBytes: formatBytes,
+    isHeic: isHeic, isPdf: isPdf, fitSize: fitSize, parsePageRange: parsePageRange, parseTime: parseTime,
+    VIDEO_OUT: VIDEO_OUT, videoArgs: videoArgs, ffmpegInputName: ffmpegInputName, progressRatio: progressRatio,
+    parseDuration: parseDuration, crc32: crc32, makeZip: makeZip, imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, A4: A4
+  };
+});

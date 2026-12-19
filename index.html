@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>檔案轉換器</title>
 <style>
-/* One column, three tabs (圖片 / 影音 / PDF). Each tab: pick files, a few options, a button, then the results list.
+/* One column, four tabs (圖片 / 影音 / PDF / 試算表). Each tab: pick files, a few options, a button, then the results list.
    Look: 夜空玻璃, same as the 作品總覽 page: always dark, a deep-blue gradient, frosted-glass cards, the tool's own amber. */
 :root {
   --ground: #070b14; --panel: rgba(255, 255, 255, .08); --field: rgba(255, 255, 255, .06); --ink: #f2f5fa; --muted: #9fb0c8; --line: rgba(255, 255, 255, .12);
@@ -80,6 +80,8 @@ input[type="range"] { width: 100%; accent-color: var(--brand); }
 .go { font: inherit; font-weight: 800; font-size: 1.02rem; color: #0b1220; background: #fff; border: none; border-radius: 99px; min-height: 50px; cursor: pointer; box-shadow: 0 8px 20px rgba(0, 0, 0, .3); }
 .go:disabled { opacity: .35; cursor: default; box-shadow: none; }
 .ghost { font: inherit; font-size: .9rem; font-weight: 600; color: var(--ink); background: rgba(255, 255, 255, .12); border: none; border-radius: 99px; min-height: 40px; padding: 0 16px; cursor: pointer; }
+.check { display: flex; align-items: center; gap: 10px; font-size: .9rem; min-height: 40px; cursor: pointer; }
+.check input { width: 20px; height: 20px; accent-color: var(--brand); flex: none; }
 .hint { font-size: .8rem; color: var(--muted); margin: 0; }
 .picked { list-style: none; margin: 0; padding: 0; }
 .picked li { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); min-height: 44px; }
@@ -122,6 +124,7 @@ footer a { color: var(--accent); }
     <button type="button" role="tab" id="tab-image" aria-controls="pane-image" aria-selected="true">圖片</button>
     <button type="button" role="tab" id="tab-video" aria-controls="pane-video" aria-selected="false">影音</button>
     <button type="button" role="tab" id="tab-pdf" aria-controls="pane-pdf" aria-selected="false">PDF</button>
+    <button type="button" role="tab" id="tab-sheet" aria-controls="pane-sheet" aria-selected="false">試算表</button>
   </nav>
 
   <!-- ===== 圖片 ===== -->
@@ -252,9 +255,47 @@ footer a { color: var(--accent); }
     <div class="allbar" id="pdfAll" hidden></div>
   </section>
 
+  <!-- ===== 試算表 ===== -->
+  <section id="pane-sheet" role="tabpanel" aria-labelledby="tab-sheet" class="card" hidden>
+    <label class="drop" id="shtDrop">
+      <strong>選擇試算表</strong><span>可以多選，也可以拖進來</span>
+      <span class="hint">Excel（xlsx、xls、xlsb、xlsm）、ODS、CSV、TSV、JSON、HTML 表格、Numbers、XML、SYLK、DIF、DBF</span>
+      <input type="file" id="shtFiles" multiple accept=".xlsx,.xlsm,.xlsb,.xls,.ods,.fods,.numbers,.csv,.tsv,.tab,.txt,.prn,.json,.html,.htm,.xml,.slk,.sylk,.dif,.dbf">
+    </label>
+    <ul class="picked" id="shtPicked"></ul>
+    <div class="field"><label for="shtFmt">轉成</label>
+      <select id="shtFmt">
+        <optgroup label="保留全部工作表">
+          <option value="xlsx" selected>Excel 活頁簿（.xlsx）</option>
+          <option value="xls">Excel 97–2003（.xls）</option>
+          <option value="xlsb">Excel 二進位（.xlsb）</option>
+          <option value="ods">OpenDocument（.ods）</option>
+          <option value="fods">OpenDocument 純文字（.fods）</option>
+          <option value="xml">Excel 2003 XML（.xml）</option>
+        </optgroup>
+        <optgroup label="一張工作表一個檔">
+          <option value="csv">CSV（逗號分隔）</option>
+          <option value="tsv">TSV（Tab 分隔）</option>
+          <option value="json">JSON</option>
+          <option value="html">HTML 表格</option>
+          <option value="slk">SYLK（.slk）</option>
+        </optgroup>
+      </select></div>
+    <div class="field"><label for="shtWhich">工作表</label>
+      <select id="shtWhich"><option value="all">全部</option></select>
+      <p class="hint" id="shtWhichHint">選一個檔案時，可以挑其中一張工作表。</p></div>
+    <label class="check"><input type="checkbox" id="shtBom" checked> CSV 加 BOM（Excel 打開中文不會亂碼）</label>
+    <label class="check"><input type="checkbox" id="shtRaw"> CSV／TSV 讀進來時全部當文字（保留電話、編號開頭的 0）</label>
+    <p class="hint">第一次轉試算表要先下載約 1 MB 的 SheetJS 程式，之後會存在這台裝置。</p>
+    <button type="button" class="go" id="shtGo" disabled>開始轉換</button>
+    <p class="status" id="shtStatus" aria-live="polite"></p>
+    <ul class="results" id="shtResults"></ul>
+    <div class="allbar" id="shtAll" hidden></div>
+  </section>
+
   <footer>
-    <span>所有轉換都在瀏覽器裡完成，不會把檔案傳到任何伺服器。只有第一次轉影片時，會從 jsDelivr 下載 ffmpeg 轉檔程式。</span>
-    <span>使用的開放原始碼：<a href="https://github.com/ffmpegwasm/ffmpeg.wasm">ffmpeg.wasm</a>、<a href="https://github.com/mozilla/pdf.js">PDF.js</a>、<a href="https://github.com/Hopding/pdf-lib">pdf-lib</a>、<a href="https://github.com/hoppergee/heic-to">heic-to</a>（授權見 <a href="https://github.com/kelvinlifu/file-converter">GitHub</a>）</span>
+    <span>所有轉換都在瀏覽器裡完成，不會把檔案傳到任何伺服器。只有第一次轉影片或試算表時，會分別從 jsDelivr 和 SheetJS 官方網站下載轉檔程式。</span>
+    <span>使用的開放原始碼：<a href="https://github.com/ffmpegwasm/ffmpeg.wasm">ffmpeg.wasm</a>、<a href="https://github.com/mozilla/pdf.js">PDF.js</a>、<a href="https://github.com/Hopding/pdf-lib">pdf-lib</a>、<a href="https://github.com/hoppergee/heic-to">heic-to</a>、<a href="https://sheetjs.com">SheetJS</a>（授權見 <a href="https://github.com/kelvinlifu/file-converter">GitHub</a>）</span>
   </footer>
 </div>
 

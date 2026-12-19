@@ -11,6 +11,10 @@
   var FFMPEG_CACHE = "file-converter-ffmpeg-core-0.12.10";
   var MAX_PIXELS = 16777216;            // iOS Safari refuses bigger canvases
   var TAB_KEY = "file-converter-tab";
+  // SheetJS Community Edition comes from its own CDN (the npm registry only has an old version). Checked by hash.
+  var SHEETJS_URL = "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
+  var SHEETJS_SHA384 = "EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT";
+  var SHEETJS_CACHE = "file-converter-sheetjs-0.20.3";
 
   // ---------- small helpers ----------
 
@@ -50,7 +54,7 @@
 
   // ---------- tabs ----------
 
-  var TABS = ["image", "video", "pdf"];
+  var TABS = ["image", "video", "pdf", "sheet"];
   function showTab(name) {
     if (TABS.indexOf(name) < 0) name = "image";
     TABS.forEach(function (t) {
@@ -292,9 +296,18 @@
     $("vidBar").firstElementChild.style.width = Math.round((ratio || 0) * 100) + "%";
   }
 
-  // Fetch url once and keep it in the Cache API, so the 31 MB core downloads only the first time.
-  function cachedBlobURL(url, mime, onProgress) {
-    var cachePromise = (typeof caches !== "undefined" ? caches.open(FFMPEG_CACHE) : Promise.reject()).catch(function () { return null; });
+  function sha384(buf) {
+    return crypto.subtle.digest("SHA-384", buf).then(function (d) {
+      var b = new Uint8Array(d), s = "";
+      for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+      return btoa(s);
+    });
+  }
+
+  // Fetch url once and keep it in the Cache API (cacheName), so a library downloads only the first time.
+  // With `hash` (base64 SHA-384), bytes that don't match are refused, cached copy or not.
+  function cachedBlobURL(url, mime, onProgress, cacheName, hash) {
+    var cachePromise = (typeof caches !== "undefined" ? caches.open(cacheName || FFMPEG_CACHE) : Promise.reject()).catch(function () { return null; });
     return cachePromise.then(function (cache) {
       return (cache ? cache.match(url) : Promise.resolve(null)).then(function (hit) {
         if (hit) return hit.arrayBuffer();
@@ -317,11 +330,22 @@
             return out.buffer;
           });
         }).then(function (buf) {
-          if (cache) cache.put(url, new Response(buf.slice(0), { headers: { "content-type": mime } })).catch(function () {});
-          return buf;
+          return (hash ? sha384(buf) : Promise.resolve(null)).then(function (h) {
+            if (hash && h !== hash) throw userError("下載到的程式檔跟預期的不一樣，為了安全先停止");
+            if (cache) cache.put(url, new Response(buf.slice(0), { headers: { "content-type": mime } })).catch(function () {});
+            return buf;
+          });
         });
       });
-    }).then(function (buf) { return URL.createObjectURL(new Blob([buf], { type: mime })); });
+    }).then(function (buf) {
+      return (hash ? sha384(buf) : Promise.resolve(null)).then(function (h) {
+        if (hash && h !== hash) {
+          if (typeof caches !== "undefined") caches.open(cacheName).then(function (c) { c.delete(url); }).catch(function () {});
+          throw userError("下載到的程式檔跟預期的不一樣，為了安全先停止");
+        }
+        return URL.createObjectURL(new Blob([buf], { type: mime }));
+      });
+    });
   }
 
   function getFFmpeg() {
@@ -538,6 +562,97 @@
       }
       setStatus($("pdfStatus"), errText(err), true);
     }).finally(function () { busy($("mrgGo"), mrg.list.length < 2); });
+  });
+
+  // ---------- 試算表 tab ----------
+
+  var sheetLib = null;
+  function loadSheetJS() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    if (!sheetLib) {
+      sheetLib = cachedBlobURL(SHEETJS_URL, "text/javascript", function (got, total) {
+        setStatus($("shtStatus"), "下載 SheetJS " + FC.formatBytes(got) + (total ? " / " + FC.formatBytes(total) : "") + "（只有第一次）");
+      }, SHEETJS_CACHE, SHEETJS_SHA384).then(function (url) {
+        return loadScript(url);
+      }).then(function () {
+        if (!window.XLSX) throw new Error("no XLSX");
+        return window.XLSX;
+      }).catch(function (err) {
+        sheetLib = null;
+        if (err && err.userMessage) throw err;
+        throw userError("試算表程式載入失敗，請確認有網路再試一次");
+      });
+    }
+    return sheetLib;
+  }
+
+  var sht = { list: [], results: new Results($("shtResults"), $("shtAll")), sheets: null };
+
+  function shtWhichOptions(names) {
+    var sel = $("shtWhich"), keep = sel.value;
+    sel.textContent = "";
+    function opt(v, t) { var o = document.createElement("option"); o.value = v; o.textContent = t; sel.appendChild(o); }
+    opt("all", "全部");
+    if (names) names.forEach(function (n) { opt("sheet:" + n, n); });
+    else opt("first", "只要第一張");
+    sel.value = Array.prototype.some.call(sel.options, function (o) { return o.value === keep; }) ? keep : "all";
+    $("shtWhichHint").textContent = names ? "這個檔案有 " + names.length + " 張工作表。" : "選一個檔案時，可以挑其中一張工作表。";
+  }
+
+  function shtRead(file, XLSX) {
+    return file.arrayBuffer().then(function (b) {
+      try { return FC.readWorkbook(XLSX, new Uint8Array(b), file.name, { raw: $("shtRaw").checked }); }
+      catch (err) {
+        if (/json/.test(err.message)) throw userError("JSON 要是一串資料（陣列），或「工作表名稱：陣列」的物件");
+        if (/password|encrypt/i.test(err.message)) throw userError("這個檔案有密碼，目前還不能處理");
+        throw userError("讀不了這個檔案，可能不是試算表或檔案壞了");
+      }
+    });
+  }
+
+  function shtChanged() {
+    renderPicked($("shtPicked"), sht.list, false, shtChanged);
+    $("shtGo").disabled = !sht.list.length;
+    sht.sheets = null;
+    shtWhichOptions(null);
+    if (sht.list.length === 1) {
+      var f = sht.list[0];
+      loadSheetJS().then(function (XLSX) { return shtRead(f, XLSX); }).then(function (r) {
+        if (sht.list.length === 1 && sht.list[0] === f) { sht.sheets = r.wb.SheetNames; shtWhichOptions(r.wb.SheetNames); setStatus($("shtStatus"), ""); }
+      }).catch(function (err) { if (sht.list[0] === f) setStatus($("shtStatus"), errText(err), true); });
+    }
+  }
+  setupDrop($("shtDrop"), $("shtFiles"), function (files) { sht.list = sht.list.concat(files); shtChanged(); });
+  $("shtRaw").addEventListener("change", function () { if (sht.list.length === 1) shtChanged(); });
+
+  $("shtGo").addEventListener("click", function () {
+    var fmt = $("shtFmt").value, which = $("shtWhich").value, files = sht.list.slice();
+    var bom = $("shtBom").checked, ok = 0, bad = 0, outs = [];
+    sht.results.clear(); $("shtGo").disabled = true;
+    loadSheetJS().then(function (XLSX) {
+      var chain = Promise.resolve();
+      files.forEach(function (f, i) {
+        chain = chain.then(function () {
+          setStatus($("shtStatus"), "轉換中 " + (i + 1) + " / " + files.length + "…");
+          return shtRead(f, XLSX).then(function (r) {
+            var sheet = which === "all" ? "all" : which === "first" ? r.wb.SheetNames[0] : which.slice(6);
+            if (sheet !== "all" && r.wb.SheetNames.indexOf(sheet) < 0) sheet = r.wb.SheetNames[0];
+            FC.writeSheets(XLSX, r.wb, fmt, sheet, FC.baseName(f.name), { bom: bom }).forEach(function (o) {
+              var note = o.sheets > 1 ? o.sheets + " 張工作表" : "";
+              if (r.encoding && r.encoding !== "UTF-8") note = (note ? note + "・" : "") + "原檔是 " + r.encoding;
+              outs.push({ name: o.name, blob: new Blob([o.data], { type: o.mime }), note: note });
+            });
+            ok++;
+          }).catch(function (err) { bad++; sht.results.fail(f.name, errText(err)); });
+        });
+      });
+      return chain;
+    }).then(function () {
+      var names = FC.uniqueNames(outs.map(function (o) { return o.name; }));
+      outs.forEach(function (o, i) { sht.results.add(names[i], o.blob, o.note); });
+      setStatus($("shtStatus"), "完成 " + ok + " 個檔案" + (bad ? "，" + bad + " 個失敗" : ""), bad > 0 && ok === 0);
+    }).catch(function (err) { setStatus($("shtStatus"), errText(err), true); })
+      .finally(function () { $("shtGo").disabled = !sht.list.length; });
   });
 
   // ---------- offline ----------

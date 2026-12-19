@@ -19,6 +19,10 @@ const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript",
   ".webmanifest": "application/manifest+json", ".png": "image/png",
 };
+const SHEETJS_URL = "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
+const SHEETJS_FILE = process.env.SHEETJS_FILE && fs.existsSync(process.env.SHEETJS_FILE) ? process.env.SHEETJS_FILE : null;
+const XLSX = SHEETJS_FILE ? require(SHEETJS_FILE) : null;
+const noSheet = SHEETJS_FILE ? false : "SHEETJS_FILE not set";
 let server, base, browser;
 
 before(async () => {
@@ -55,12 +59,18 @@ async function open() {
       headers: { "access-control-allow-origin": "*", "content-type": name.endsWith(".wasm") ? "application/wasm" : "text/javascript" },
     });
   });
+  let sheetHits = 0;
+  await page.route(SHEETJS_URL, async (r) => {
+    sheetHits++;
+    if (!SHEETJS_FILE) return r.abort();
+    await r.fulfill({ status: 200, path: SHEETJS_FILE, headers: { "access-control-allow-origin": "*", "content-type": "text/javascript" } });
+  });
   // Anything else outside this test server would mean a file left the page: fail it and remember it.
-  await page.route((url) => !url.href.startsWith(base) && !url.href.startsWith("https://cdn.jsdelivr.net/npm/@ffmpeg/core@"), async (r) => {
+  await page.route((url) => !url.href.startsWith(base) && !url.href.startsWith("https://cdn.jsdelivr.net/npm/@ffmpeg/core@") && url.href !== SHEETJS_URL, async (r) => {
     outside.push(r.request().url()); await r.abort();
   });
   await page.goto(base);
-  return { page, context, errors, outside, coreHits: () => coreHits };
+  return { page, context, errors, outside, coreHits: () => coreHits, sheetHits: () => sheetHits };
 }
 
 // The bytes behind the n-th result's download link.
@@ -237,5 +247,81 @@ test("tabs: the last tab opened comes back", async () => {
   await page.reload();
   assert.equal(await page.isVisible("#pane-pdf"), true);
   assert.equal(await page.isVisible("#pane-image"), false);
+  await context.close();
+});
+
+// ---------- 試算表 ----------
+
+function makeBook() {
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["姓名", "金額"], ["王小明", 1200]]), "一月");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["姓名", "金額"], ["李大華", 35.5]]), "二月");
+  return Buffer.from(XLSX.write(wb, { bookType: "xlsx", type: "buffer" }));
+}
+const sheetRows = (bytes, name, i = 0) => {
+  const wb = XLSX.read(bytes, { type: "buffer" });
+  return { names: wb.SheetNames, rows: XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[i]], { header: 1 }) };
+};
+
+test("sheets: a Chinese CSV becomes an xlsx; leading zeros kept when asked", { skip: noSheet }, async () => {
+  const { page, context, errors, outside, sheetHits } = await open();
+  await page.click("#tab-sheet");
+  const csv = Buffer.from("姓名,電話\n王小明,0912345678\n");
+  await page.setInputFiles("#shtFiles", [{ name: "名單.csv", mimeType: "text/csv", buffer: csv }]);
+  await page.waitForFunction(() => /1 張工作表/.test(document.getElementById("shtWhichHint").textContent));
+  await page.check("#shtRaw");
+  await page.waitForFunction(() => /1 張工作表/.test(document.getElementById("shtWhichHint").textContent));
+  await page.click("#shtGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("shtStatus").textContent));
+  assert.deepEqual(await resultNames(page, "shtResults"), ["名單.xlsx"]);
+  assert.deepEqual(sheetRows(Buffer.from(await resultBytes(page, "shtResults")), "x").rows, [["姓名", "電話"], ["王小明", "0912345678"]]);
+  assert.equal(sheetHits(), 1);   // downloaded once, then kept
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
+test("sheets: one sheet of a workbook, or every sheet to its own CSV with a BOM", { skip: noSheet }, async () => {
+  const { page, context, errors, outside } = await open();
+  await page.click("#tab-sheet");
+  await page.setInputFiles("#shtFiles", [{ name: "帳.xlsx", mimeType: "application/octet-stream", buffer: makeBook() }]);
+  await page.waitForFunction(() => document.querySelectorAll("#shtWhich option").length === 3);
+  assert.deepEqual(await page.$$eval("#shtWhich option", (o) => o.map((x) => x.textContent)), ["全部", "一月", "二月"]);
+  await page.selectOption("#shtFmt", "csv");
+  await page.selectOption("#shtWhich", "sheet:二月");
+  await page.click("#shtGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("shtStatus").textContent));
+  assert.deepEqual(await resultNames(page, "shtResults"), ["帳-二月.csv"]);
+  const one = await resultBytes(page, "shtResults");
+  assert.deepEqual([...one.subarray(0, 3)], [0xEF, 0xBB, 0xBF]);
+  assert.equal(Buffer.from(one.subarray(3)).toString(), "姓名,金額\n李大華,35.5");
+  await page.selectOption("#shtWhich", "all");
+  await page.click("#shtGo");
+  await page.waitForFunction(() => document.querySelectorAll("#shtResults li").length === 2);
+  assert.deepEqual(await resultNames(page, "shtResults"), ["帳-一月.csv", "帳-二月.csv"]);
+  assert.equal(await page.isVisible("#shtAll button"), true);   // zip for several
+  await page.selectOption("#shtFmt", "ods");
+  await page.click("#shtGo");
+  await page.waitForFunction(() => /帳\.ods/.test(document.getElementById("shtResults").textContent));
+  assert.deepEqual(sheetRows(Buffer.from(await resultBytes(page, "shtResults")), "x").names, ["一月", "二月"]);
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
+test("sheets: several files at once, a bad one fails on its own line", { skip: noSheet }, async () => {
+  const { page, context, errors } = await open();
+  await page.click("#tab-sheet");
+  await page.setInputFiles("#shtFiles", [
+    { name: "a.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify([{ 品項: "茶", 價格: 30 }])) },
+    { name: "b.json", mimeType: "application/json", buffer: Buffer.from("{not json") },
+    { name: "c.tsv", mimeType: "text/tab-separated-values", buffer: Buffer.from("x\ty\n1\t2\n") },
+  ]);
+  assert.deepEqual(await page.$$eval("#shtWhich option", (o) => o.map((x) => x.value)), ["all", "first"]);
+  await page.click("#shtGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("shtStatus").textContent));
+  assert.match(await page.textContent("#shtStatus"), /完成 2 個檔案，1 個失敗/);
+  assert.deepEqual(await page.$$eval("#shtResults li:not(.bad) .n", (els) => els.map((e) => e.textContent)), ["a.xlsx", "c.xlsx"]);
+  assert.match(await page.textContent("#shtResults li.bad"), /JSON/);
+  assert.deepEqual(sheetRows(Buffer.from(await resultBytes(page, "shtResults", 0)), "x").rows, [["品項", "價格"], ["茶", 30]]);
+  assert.deepEqual(errors, []);
   await context.close();
 });

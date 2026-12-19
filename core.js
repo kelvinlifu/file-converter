@@ -271,10 +271,119 @@
     });
   }
 
+  // ---------- spreadsheets (SheetJS passed in as XLSX) ----------
+
+  // Output formats. multi: the format holds every sheet in one file; otherwise one file per sheet.
+  var SHEET_OUT = {
+    xlsx: { book: "xlsx", multi: true, mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+    xls: { book: "biff8", multi: true, mime: "application/vnd.ms-excel" },
+    xlsb: { book: "xlsb", multi: true, mime: "application/vnd.ms-excel.sheet.binary.macroEnabled.12" },
+    ods: { book: "ods", multi: true, mime: "application/vnd.oasis.opendocument.spreadsheet" },
+    fods: { book: "fods", multi: true, mime: "application/vnd.oasis.opendocument.spreadsheet" },
+    xml: { book: "xlml", multi: true, mime: "application/xml" },
+    csv: { text: ",", mime: "text/csv" },
+    tsv: { text: "\t", mime: "text/tab-separated-values" },
+    json: { json: true, mime: "application/json" },
+    html: { book: "html", mime: "text/html" },
+    slk: { book: "sylk", mime: "text/plain" }
+  };
+  // DIF and DBF are read but not written: SheetJS writes Chinese text in them as question marks or mojibake.
+
+  var TEXT_IN = ["csv", "tsv", "tab", "txt", "prn", "slk", "sylk"];
+
+  // Bytes of a text file -> string. A BOM decides; otherwise UTF-8 if it is valid, else Big5 (CSV that Excel
+  // saves on a Traditional Chinese Windows is Big5 / CP950).
+  function decodeText(bytes) {
+    var b = bytes;
+    if (b.length >= 3 && b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF) return { text: new TextDecoder("utf-8").decode(b.subarray(3)), encoding: "UTF-8" };
+    if (b.length >= 2 && b[0] === 0xFF && b[1] === 0xFE) return { text: new TextDecoder("utf-16le").decode(b.subarray(2)), encoding: "UTF-16" };
+    if (b.length >= 2 && b[0] === 0xFE && b[1] === 0xFF) return { text: new TextDecoder("utf-16be").decode(b.subarray(2)), encoding: "UTF-16" };
+    try { return { text: new TextDecoder("utf-8", { fatal: true }).decode(b), encoding: "UTF-8" }; } catch (e) {}
+    try { return { text: new TextDecoder("big5", { fatal: false }).decode(b), encoding: "Big5" }; } catch (e) {}
+    return { text: new TextDecoder("utf-8").decode(b), encoding: "UTF-8" };
+  }
+
+  // A JSON value -> workbook: an array of rows (objects or arrays) is one sheet; an object whose values are
+  // arrays is one sheet per key.
+  function jsonToWorkbook(XLSX, value) {
+    var wb = XLSX.utils.book_new();
+    function add(rows, name) {
+      if (!Array.isArray(rows)) throw new Error("json-shape");
+      var ws = rows.length && Array.isArray(rows[0]) ? XLSX.utils.aoa_to_sheet(rows) : XLSX.utils.json_to_sheet(rows);
+      XLSX.utils.book_append_sheet(wb, ws, safeSheetName(name, wb.SheetNames));
+    }
+    if (Array.isArray(value)) add(value, "Sheet1");
+    else if (value && typeof value === "object") Object.keys(value).forEach(function (k) { add(value[k], k); });
+    else throw new Error("json-shape");
+    if (!wb.SheetNames.length) throw new Error("json-shape");
+    return wb;
+  }
+
+  function safeSheetName(name, taken) {
+    var n = String(name || "Sheet").replace(/[\\\/?*\[\]:]/g, "_").slice(0, 31) || "Sheet";
+    var base = n, i = 2;
+    while (taken.indexOf(n) >= 0) { var suf = " (" + i++ + ")"; n = base.slice(0, 31 - suf.length) + suf; }
+    return n;
+  }
+
+  // bytes + file name -> { wb, encoding }. opts.raw keeps CSV cells as typed (leading zeros stay).
+  function readWorkbook(XLSX, bytes, name, opts) {
+    var e = ext(name), raw = !!(opts && opts.raw);
+    if (e === "json") {
+      var t = decodeText(bytes).text;
+      var v;
+      try { v = JSON.parse(t.replace(/^\uFEFF/, "")); } catch (err) { throw new Error("json-parse"); }
+      return { wb: jsonToWorkbook(XLSX, v), encoding: "UTF-8" };
+    }
+    if (TEXT_IN.indexOf(e) >= 0 || e === "html" || e === "htm") {
+      var d = decodeText(bytes);
+      var o = { type: "string", raw: raw, dense: false };
+      if (e === "tsv" || e === "tab") o.FS = "\t";
+      return { wb: XLSX.read(d.text, o), encoding: d.encoding };
+    }
+    return { wb: XLSX.read(bytes, { type: "array", cellDates: false }), encoding: null };
+  }
+
+  function fileSafe(s) { return String(s).replace(/[\\\/:*?"<>|]+/g, "_").trim() || "Sheet"; }
+
+  // Which sheets: "all" or a sheet name. Returns [{ name, data: Uint8Array, mime, sheets }].
+  function writeSheets(XLSX, wb, fmt, which, baseName, opts) {
+    var spec = SHEET_OUT[fmt];
+    if (!spec) throw new Error("unknown format " + fmt);
+    var names = which && which !== "all" ? [which] : wb.SheetNames.slice();
+    if (names.some(function (n) { return wb.SheetNames.indexOf(n) < 0; })) throw new Error("no-sheet");
+    var bom = !opts || opts.bom !== false;
+    function enc(text, withBom) { return utf8((withBom ? "\uFEFF" : "") + text); }
+    if (spec.multi) {
+      var book = wb;
+      if (names.length !== wb.SheetNames.length) {
+        book = XLSX.utils.book_new();
+        names.forEach(function (n) { XLSX.utils.book_append_sheet(book, wb.Sheets[n], n); });
+      }
+      var out = XLSX.write(book, { bookType: spec.book, type: "array", compression: true });
+      return [{ name: baseName + "." + fmt, data: new Uint8Array(out), mime: spec.mime, sheets: names.length }];
+    }
+    return names.map(function (n) {
+      var ws = wb.Sheets[n], data;
+      if (spec.text) data = enc(XLSX.utils.sheet_to_csv(ws, { FS: spec.text }), bom && fmt === "csv");
+      else if (spec.json) data = enc(JSON.stringify(XLSX.utils.sheet_to_json(ws, { defval: null }), null, 2), false);
+      else {
+        var one = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(one, ws, n);
+        var w = XLSX.write(one, { bookType: spec.book, type: fmt === "html" ? "string" : "array" });
+        data = typeof w === "string" ? enc(w, false) : new Uint8Array(w);
+      }
+      var name = names.length > 1 || (which && which !== "all" && wb.SheetNames.length > 1)
+        ? baseName + "-" + fileSafe(n) + "." + fmt : baseName + "." + fmt;
+      return { name: name, data: data, mime: spec.mime, sheets: 1 };
+    });
+  }
+
   return {
     ext: ext, baseName: baseName, outName: outName, uniqueNames: uniqueNames, formatBytes: formatBytes,
     isHeic: isHeic, isPdf: isPdf, fitSize: fitSize, parsePageRange: parsePageRange, parseTime: parseTime,
     VIDEO_OUT: VIDEO_OUT, videoArgs: videoArgs, ffmpegInputName: ffmpegInputName, progressRatio: progressRatio,
-    parseDuration: parseDuration, crc32: crc32, makeZip: makeZip, imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, A4: A4
+    parseDuration: parseDuration, crc32: crc32, SHEET_OUT: SHEET_OUT, decodeText: decodeText, jsonToWorkbook: jsonToWorkbook,
+    readWorkbook: readWorkbook, writeSheets: writeSheets, safeSheetName: safeSheetName, makeZip: makeZip, imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, A4: A4
   };
 });

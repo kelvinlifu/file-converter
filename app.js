@@ -13,7 +13,7 @@
   var TAB_KEY = "file-converter-tab";
   // SheetJS Community Edition comes from its own CDN (the npm registry only has an old version). Checked by hash.
   var SHEETJS_URL = "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
-  var SHEETJS_SHA384 = "TBD";
+  var SHEETJS_SHA384 = "EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT";
   var SHEETJS_CACHE = "file-converter-sheetjs-0.20.3";
 
   // ---------- small helpers ----------

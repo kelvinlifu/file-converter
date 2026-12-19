@@ -512,7 +512,10 @@
       });
       return chain.then(function () { setStatus($("pdfStatus"), "完成 " + pages.length + " 頁"); });
     }).catch(function (err) { setStatus($("pdfStatus"), errText(err), true); })
-      .finally(function () { if (doc) doc.destroy(); busy($("p2iGo"), !p2i.file); });
+      .finally(function () {
+        busy($("p2iGo"), !p2i.file);
+        if (doc) { try { Promise.resolve(doc.destroy()).catch(function () {}); } catch (e) {} }
+      });
   });
 
   // 合併 PDF

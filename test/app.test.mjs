@@ -157,6 +157,7 @@ test("PDF: chosen pages to PNG", async () => {
   assert.equal(await blobType(page, "pdfResults"), "image/png");
   assert.match(await page.textContent("#pdfResults .s"), /400×600/);   // scale 2 (高)
   await page.fill("#p2iPages", "9");
+  await page.waitForFunction(() => !document.getElementById("p2iGo").disabled, null, { timeout: 5000 });   // usable again after a run
   await page.click("#p2iGo");
   await page.waitForFunction(() => document.getElementById("pdfStatus").classList.contains("err"));
   assert.match(await page.textContent("#pdfStatus"), /這份 PDF 有 3 頁/);

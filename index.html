@@ -3,100 +3,119 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#eef1f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0d141b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#0b1220">
 <meta name="description" content="在瀏覽器裡轉圖片、影片、PDF，檔案不會上傳">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="檔案轉換">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>檔案轉換器</title>
 <style>
-/* One column, three tabs (圖片 / 影音 / PDF). Each tab: pick files, a few options, a button, then the results list. */
+/* One column, three tabs (圖片 / 影音 / PDF). Each tab: pick files, a few options, a button, then the results list.
+   Look: 夜空玻璃, same as the 作品總覽 page: always dark, a deep-blue gradient, frosted-glass cards, the tool's own amber. */
 :root {
-  --bg: #eef1f4; --panel: #ffffff; --ink: #18212b; --muted: #5d6b79; --line: #d6dde4;
-  --accent: #2f6fb0; --accent-soft: #dbe8f5; --ok: #2e7d4f; --warn: #b5462f;
-  --font: "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
-  --num: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #0d141b; --panel: #151f29; --ink: #e6ecf2; --muted: #93a3b3; --line: #26333f; --accent: #6fa8e0; --accent-soft: #1c3247; --ok: #6fd39a; --warn: #ff8a6b; color-scheme: dark; }
+  --ground: #070b14; --panel: rgba(255, 255, 255, .08); --field: rgba(255, 255, 255, .06); --ink: #f2f5fa; --muted: #9fb0c8; --line: rgba(255, 255, 255, .12);
+  --brand: #e0961a; --accent: #ffc766; --accent-soft: rgba(255, 199, 102, .14); --ok: #6fd39a; --warn: #ff8a6b;
+  --font: "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.5; }
+html { background: var(--ground); }
+body {
+  margin: 0; min-height: 100vh; color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.5;
+  background: radial-gradient(120% 60% at 15% 0%, #1d3a6b 0%, #0b1220 58%, #070b14 100%) fixed, var(--ground);
+}
 .wrap {
   max-width: 600px; margin: 0 auto;
   padding: max(20px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(40px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
   display: flex; flex-direction: column; gap: 14px;
 }
-header h1 { font-size: 1.15rem; margin: 0; letter-spacing: .04em; }
+header { display: flex; align-items: center; gap: 12px; }
+.ico { width: 44px; height: 44px; flex: none; border-radius: 30%; background: var(--brand); color: #fff; padding: 9px; box-shadow: 0 8px 18px rgba(0, 0, 0, .35); }
+.ico svg { display: block; width: 100%; height: 100%; }
+header h1 { font-size: 1.3rem; margin: 0; letter-spacing: .02em; line-height: 1.2; }
 header p { margin: 2px 0 0; font-size: .82rem; color: var(--muted); }
-.tabs, .seg { display: flex; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
+.tabs, .seg { display: flex; gap: 4px; background: rgba(255, 255, 255, .07); border: 1px solid var(--line); border-radius: 18px; padding: 4px; }
+.seg { border-radius: 14px; }
 .tabs button, .seg button, .seg label {
-  flex: 1; font: inherit; border: none; background: transparent; color: var(--muted); border-radius: 9px; min-height: 42px; cursor: pointer; padding: 0 6px;
+  flex: 1; font: inherit; border: none; background: transparent; color: var(--muted); border-radius: 14px; min-height: 42px; cursor: pointer; padding: 0 6px;
   display: flex; align-items: center; justify-content: center; text-align: center;
 }
+.seg button, .seg label { border-radius: 10px; min-height: 40px; font-size: .92rem; }
 .tabs button { font-weight: 700; font-size: 1rem; }
-.tabs button[aria-selected="true"], .seg button[aria-pressed="true"], .seg input:checked + span { color: var(--ink); }
-.tabs button[aria-selected="true"], .seg button[aria-pressed="true"], .seg label:has(input:checked) { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.tabs button[aria-selected="true"] { background: #fff; color: #0b1220; font-weight: 800; }
+.seg button[aria-pressed="true"], .seg label:has(input:checked) { background: var(--brand); color: #1a1203; font-weight: 800; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }
-.seg label:has(input:focus-visible) { outline: 2px solid var(--accent); }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
-.drop {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center;
-  border: 2px dashed var(--line); border-radius: 12px; min-height: 110px; padding: 14px; cursor: pointer; color: var(--muted);
+.seg label:has(input:focus-visible) { outline: 3px solid #ffb400; }
+.card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 24px; padding: 16px; display: flex; flex-direction: column; gap: 14px;
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
 }
-.drop strong { color: var(--accent); font-size: 1.02rem; }
+.card .card { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.drop {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-align: center;
+  border: 2px dashed rgba(255, 255, 255, .22); border-radius: 18px; min-height: 120px; padding: 16px; cursor: pointer; color: var(--muted); background: rgba(255, 255, 255, .03);
+}
+.drop::before {
+  content: ""; width: 40px; height: 40px; border-radius: 50%; margin-bottom: 6px;
+  background: var(--brand) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 16V5M7 10l5-5 5 5M5 19h14'/%3E%3C/svg%3E") center / 22px no-repeat;
+}
+.drop strong { color: var(--accent); font-size: 1.05rem; }
 .drop.over { border-color: var(--accent); background: var(--accent-soft); }
 .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-.drop:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.drop:has(input:focus-visible) { outline: 3px solid #ffb400; outline-offset: 2px; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field > span, .field > label { font-size: .85rem; color: var(--muted); }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 select, input[type="text"] {
-  font: inherit; font-size: 16px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-height: 44px; padding: 0 10px; width: 100%;
+  font: inherit; font-size: 16px; color: var(--ink); background: var(--field); border: 1px solid rgba(255, 255, 255, .16); border-radius: 10px; min-height: 44px; padding: 0 10px; width: 100%;
 }
-input[type="range"] { width: 100%; accent-color: var(--accent); }
-.go { font: inherit; font-weight: 700; font-size: 1rem; color: #fff; background: var(--accent); border: none; border-radius: 10px; min-height: 48px; cursor: pointer; }
-.go:disabled { opacity: .45; cursor: default; }
-.ghost { font: inherit; font-size: .9rem; color: var(--accent); background: transparent; border: 1px solid var(--line); border-radius: 8px; min-height: 40px; padding: 0 12px; cursor: pointer; }
+select option { background: #16203a; color: var(--ink); }
+input[type="text"]::placeholder { color: #7f8ea5; }
+input[type="range"] { width: 100%; accent-color: var(--brand); }
+.go { font: inherit; font-weight: 800; font-size: 1.02rem; color: #0b1220; background: #fff; border: none; border-radius: 99px; min-height: 50px; cursor: pointer; box-shadow: 0 8px 20px rgba(0, 0, 0, .3); }
+.go:disabled { opacity: .35; cursor: default; box-shadow: none; }
+.ghost { font: inherit; font-size: .9rem; font-weight: 600; color: var(--ink); background: rgba(255, 255, 255, .12); border: none; border-radius: 99px; min-height: 40px; padding: 0 16px; cursor: pointer; }
 .hint { font-size: .8rem; color: var(--muted); margin: 0; }
 .picked { list-style: none; margin: 0; padding: 0; }
 .picked li { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); min-height: 44px; }
 .picked li:first-child { border-top: none; }
 .picked li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.picked li .s { font-size: .78rem; color: var(--muted); font-family: var(--num); }
-.picked li button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; min-width: 38px; min-height: 38px; cursor: pointer; }
+.picked li .s { font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.picked li button { font: inherit; border: 1px solid var(--line); background: var(--field); color: var(--ink); border-radius: 10px; min-width: 38px; min-height: 38px; cursor: pointer; }
 .picked li button:disabled { opacity: .3; cursor: default; }
-.bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
-.bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.bar { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .14); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .2s; }
 .status { font-size: .88rem; color: var(--muted); margin: 0; }
 .status.err { color: var(--warn); font-weight: 700; }
 .results { list-style: none; margin: 0; padding: 0; }
 .results li { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 10px; align-items: center; border-top: 1px solid var(--line); padding: 8px 0; }
 .results li:first-child { border-top: none; }
-.results .thumb { width: 56px; height: 56px; border-radius: 6px; object-fit: cover; background: var(--bg); display: flex; align-items: center; justify-content: center; font-size: .72rem; color: var(--muted); font-weight: 700; }
+.results .thumb { width: 56px; height: 56px; border-radius: 12px; object-fit: cover; background: rgba(255, 255, 255, .08); display: flex; align-items: center; justify-content: center; font-size: .72rem; color: var(--muted); font-weight: 700; }
 .results .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .results .s { font-size: .78rem; color: var(--muted); }
 .results .bad .s { color: var(--warn); }
-.results a.dl { color: var(--accent); font-weight: 700; text-decoration: none; padding: 10px 6px; }
+.results a.dl { color: var(--accent); font-weight: 800; text-decoration: none; padding: 10px 6px; }
 .results video, .results audio { width: 100%; grid-column: 1 / -1; }
 .allbar { display: flex; gap: 8px; flex-wrap: wrap; }
-footer { font-size: .78rem; color: var(--muted); padding: 0 4px; display: flex; flex-direction: column; gap: 4px; }
+footer { font-size: .78rem; color: var(--muted); padding: 0 6px; display: flex; flex-direction: column; gap: 4px; }
 footer a { color: var(--accent); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:focus-visible { outline: 3px solid #ffb400; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <h1>檔案轉換器</h1>
-    <p>圖片、影片、PDF 都在這台裝置的瀏覽器裡轉，檔案不會上傳。</p>
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14h6M12.5 11.5 15 14l-2.5 2.5"/></svg></span>
+    <div>
+      <h1>檔案轉換器</h1>
+      <p>圖片、影片、PDF 都在這台裝置的瀏覽器裡轉，檔案不會上傳。</p>
+    </div>
   </header>
 
   <nav class="tabs" role="tablist" aria-label="轉換種類">

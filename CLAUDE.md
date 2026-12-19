@@ -20,6 +20,7 @@
 - Video: ffmpeg.wasm single-thread core (no COOP / COEP headers needed, so it works on GitHub Pages). The wrapper is vendored (its worker must be same-origin); the core comes from jsDelivr and is stored with the Cache API (`file-converter-ffmpeg-core-<version>`). The picked file is mounted with WORKERFS (not copied into memory). Arguments are built by `FC.videoArgs`; 取消 terminates the worker.
 - PDF: pdf-lib builds and merges (pictures are re-encoded as JPEG first so EXIF rotation and HEIC come out right); PDF.js renders pages to canvas for PDF 轉圖片.
 - Several results get 全部打包下載 (a store-only zip from `FC.makeZip`) and, where `navigator.canShare` allows files, 分享.
+- Look (Dec 2026, his pick 「A 夜空玻璃」, the same style as his 作品總覽 page and currency-converter): always dark, a deep-blue radial gradient, frosted-glass cards (`backdrop-filter`), the tool's own amber `#e0961a` for the icon, drop circle and selected options, `#ffc766` for accents, a white pill for the main button, system fonts only. iOS status bar style is `black`; `theme-color` and the manifest colours are `#0b1220`.
 - The last tab opened is kept in `localStorage` (`file-converter-tab`). Nothing else is stored, and no file is sent anywhere.
 
 ## Testing

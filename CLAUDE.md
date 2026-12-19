@@ -9,7 +9,7 @@
 
 ## Files
 
-- `index.html`: markup and CSS (three tabs: 圖片 / 影音 / PDF).
+- `index.html`: markup and CSS (four tabs: 圖片 / 影音 / PDF / 試算表).
 - `app.js`: the page (one IIFE). `core.js`: pure helpers (names, page ranges, times, ffmpeg arguments, zip writer, pdf-lib calls), loaded as `window.FC` in the page and with `require` in node.
 - `vendor/`: third-party libraries, unmodified; see `vendor/README.md` for versions, sources and licenses.
 - `sw.js`: offline shell, network-first with a 3-second fallback (same as currency-converter). Bump `CACHE` when cached files change.
@@ -19,6 +19,7 @@
 - Images: `createImageBitmap` first; HEIC that the browser can't read goes through `vendor/heic-to.js`; then an `<img>`. Drawn on a canvas (white background for JPG), long side capped by 長邊最多 and the area by 16.7 M pixels (iOS canvas limit), saved with `toBlob`; a browser that can't write the format (old Safari and WebP) is reported, not silently given PNG.
 - Video: ffmpeg.wasm single-thread core (no COOP / COEP headers needed, so it works on GitHub Pages). The wrapper is vendored (its worker must be same-origin); the core comes from jsDelivr and is stored with the Cache API (`file-converter-ffmpeg-core-<version>`). The picked file is mounted with WORKERFS (not copied into memory). Arguments are built by `FC.videoArgs`; 取消 terminates the worker.
 - PDF: pdf-lib builds and merges (pictures are re-encoded as JPEG first so EXIF rotation and HEIC come out right); PDF.js renders pages to canvas for PDF 轉圖片.
+- Spreadsheets (試算表 tab): SheetJS CE 0.20.3 from cdn.sheetjs.com, checked against `SHEETJS_SHA384` and cached (`file-converter-sheetjs-<version>`); helpers in `core.js` (`readWorkbook`, `writeSheets`, `SHEET_OUT`). Text inputs are decoded by `decodeText` (BOM, else UTF-8, else Big5). Whole-workbook formats keep every sheet; CSV / TSV / JSON / HTML / SYLK write one file per sheet. DIF and DBF are read only (SheetJS breaks Chinese when writing them). CSV gets a UTF-8 BOM unless unticked.
 - Several results get 全部打包下載 (a store-only zip from `FC.makeZip`) and, where `navigator.canShare` allows files, 分享.
 - Look (Dec 2026, his pick 「A 夜空玻璃」, the same style as his 作品總覽 page and currency-converter): always dark, a deep-blue radial gradient, frosted-glass cards (`backdrop-filter`), the tool's own amber `#e0961a` for the icon, drop circle and selected options, `#ffc766` for accents, a white pill for the main button, system fonts only. iOS status bar style is `black`; `theme-color` and the manifest colours are `#0b1220`.
 - The last tab opened is kept in `localStorage` (`file-converter-tab`). Nothing else is stored, and no file is sent anywhere.
@@ -30,4 +31,4 @@ npm install --ignore-scripts   # once; Playwright's Chromium must be installed (
 npm test
 ```
 
-`test/core.test.mjs` checks `core.js` in node (pdf-lib from npm). `test/app.test.mjs` serves the folder, opens it in Chromium with service workers blocked, answers jsDelivr's ffmpeg core from `node_modules/@ffmpeg/core`, aborts any other outside request (and fails if there was one), and drives every tab with the files in `test/fixtures/`.
+`test/core.test.mjs` checks `core.js` in node (pdf-lib from npm). The spreadsheet tests need SheetJS: CI downloads it and sets `SHEETJS_FILE`; locally set `SHEETJS_FILE` to a copy of `xlsx.full.min.js` or those tests are skipped. `test/app.test.mjs` serves the folder, opens it in Chromium with service workers blocked, answers jsDelivr's ffmpeg core from `node_modules/@ffmpeg/core`, aborts any other outside request (and fails if there was one), and drives every tab with the files in `test/fixtures/`.

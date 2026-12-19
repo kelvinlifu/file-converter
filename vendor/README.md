@@ -12,3 +12,8 @@ version here, in README.md and in package.json (devDependencies used by the test
 ffmpeg's core (@ffmpeg/core 0.12.10, GPL-2.0-or-later, ~31 MB) is not copied: app.js loads it from jsDelivr
 (FFMPEG_CORE) and keeps it in the Cache API (FFMPEG_CACHE). Change both together when updating it.
 The ffmpeg wrapper must stay same-origin: it starts its worker from `new URL("./worker.js", import.meta.url)`.
+
+SheetJS CE (xlsx 0.20.3, Apache-2.0) is not copied either: npm only has the outdated 0.18.5, so app.js loads
+https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js (SHEETJS_URL), refuses it unless its SHA-384
+matches SHEETJS_SHA384, and keeps it in the Cache API (SHEETJS_CACHE). CI downloads the same file, prints its
+hash and fails if app.js pins another one. Change the three constants together when updating.

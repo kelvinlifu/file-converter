@@ -21,4 +21,9 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
+      - name: Fetch SheetJS (the page loads it from cdn.sheetjs.com; the tests answer that URL with this copy)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xlsx.full.min.js" https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js
+          echo "SheetJS sha384 (base64): $(openssl dgst -sha384 -binary "$RUNNER_TEMP/xlsx.full.min.js" | base64 -w0)"
+          echo "SHEETJS_FILE=$RUNNER_TEMP/xlsx.full.min.js" >> "$GITHUB_ENV"
       - run: npm test

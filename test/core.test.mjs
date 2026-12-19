@@ -139,3 +139,59 @@ test("imagesToPdf and mergePdfs", async () => {
 
   await assert.rejects(FC.mergePdfs(PDFLib, [fit, new TextEncoder().encode("not a pdf")]), (e) => e.index === 1 && e.message === "unreadable");
 });
+
+// ---------- spreadsheets: needs SheetJS; CI downloads it (SHEETJS_FILE), locally point SHEETJS_FILE at a copy ----------
+import fs from "node:fs";
+import crypto from "node:crypto";
+const SHEETJS_FILE = process.env.SHEETJS_FILE;
+const XLSX = SHEETJS_FILE && fs.existsSync(SHEETJS_FILE) ? require(SHEETJS_FILE) : null;
+const skip = XLSX ? false : "SHEETJS_FILE not set";
+
+test("app.js pins the SheetJS file it loads by its SHA-384", { skip: !process.env.CI && skip }, () => {
+  const app = fs.readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  const pinned = /SHEETJS_SHA384 = "([^"]*)"/.exec(app)[1];
+  const actual = crypto.createHash("sha384").update(fs.readFileSync(SHEETJS_FILE)).digest("base64");
+  assert.equal(pinned, actual);
+});
+
+test("decodeText: BOM, UTF-8, else Big5", () => {
+  assert.deepEqual(FC.decodeText(new Uint8Array([0xEF, 0xBB, 0xBF, 0xE4, 0xB8, 0xAD])), { text: "中", encoding: "UTF-8" });
+  assert.deepEqual(FC.decodeText(new TextEncoder().encode("王小明")), { text: "王小明", encoding: "UTF-8" });
+  assert.deepEqual(FC.decodeText(new Uint8Array([0xA4, 0xFD, 0xA4, 0x70, 0xA9, 0xFA])), { text: "王小明", encoding: "Big5" });
+});
+
+test("spreadsheets: read CSV / JSON, write every format, Chinese survives", { skip }, () => {
+  const rows = (wb, i = 0) => XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[i]], { header: 1 });
+  const csv = new TextEncoder().encode("姓名,電話,金額\n王小明,0912345678,1200\n");
+  assert.deepEqual(rows(FC.readWorkbook(XLSX, csv, "a.csv").wb), [["姓名", "電話", "金額"], ["王小明", 912345678, 1200]]);
+  assert.deepEqual(rows(FC.readWorkbook(XLSX, csv, "a.csv", { raw: true }).wb)[1], ["王小明", "0912345678", "1200"]);
+  const big5 = FC.readWorkbook(XLSX, new Uint8Array([0xA4, 0xFD, 0xA4, 0x70, 0xA9, 0xFA, 0x2C, 0x31, 0x0A]), "b.csv");
+  assert.equal(big5.encoding, "Big5");
+  assert.deepEqual(rows(big5.wb), [["王小明", 1]]);
+  const tsv = FC.readWorkbook(XLSX, new TextEncoder().encode("a\tb,c\n1\t2\n"), "t.tsv").wb;
+  assert.deepEqual(rows(tsv), [["a", "b,c"], [1, 2]]);
+  const j = FC.readWorkbook(XLSX, new TextEncoder().encode(JSON.stringify({ 甲: [{ x: 1, y: "中" }], 乙: [[1, 2]] })), "d.json").wb;
+  assert.deepEqual(j.SheetNames, ["甲", "乙"]);
+  assert.throws(() => FC.readWorkbook(XLSX, new TextEncoder().encode("{oops"), "d.json"), /json-parse/);
+  assert.throws(() => FC.readWorkbook(XLSX, new TextEncoder().encode("42"), "d.json"), /json-shape/);
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["姓名", "金額"], ["王小明", 1200]]), "一月");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["姓名", "金額"], ["李大華", 35.5]]), "二月<上>");
+  for (const fmt of Object.keys(FC.SHEET_OUT)) {
+    const outs = FC.writeSheets(XLSX, wb, fmt, "all", "帳", {});
+    const multi = !!FC.SHEET_OUT[fmt].multi;
+    assert.deepEqual(outs.map((o) => o.name), multi ? [`帳.${fmt}`] : [`帳-一月.${fmt}`, `帳-二月_上_.${fmt}`], fmt);
+    const back = FC.readWorkbook(XLSX, outs[0].data, outs[0].name).wb;
+    assert.deepEqual(rows(back), [["姓名", "金額"], ["王小明", 1200]], fmt);
+    if (multi) assert.equal(back.SheetNames.length, 2, fmt);
+  }
+  const csvOut = FC.writeSheets(XLSX, wb, "csv", "二月<上>", "帳", {});
+  assert.deepEqual(csvOut.map((o) => o.name), ["帳-二月_上_.csv"]);
+  assert.deepEqual([...csvOut[0].data.subarray(0, 3)], [0xEF, 0xBB, 0xBF]);
+  assert.notEqual(FC.writeSheets(XLSX, wb, "csv", "一月", "帳", { bom: false })[0].data[0], 0xEF);
+  const one = FC.writeSheets(XLSX, wb, "xlsx", "一月", "帳", {});
+  assert.equal(one[0].sheets, 1);
+  assert.deepEqual(FC.readWorkbook(XLSX, one[0].data, "x.xlsx").wb.SheetNames, ["一月"]);
+  assert.throws(() => FC.writeSheets(XLSX, wb, "csv", "沒有這張", "帳", {}), /no-sheet/);
+});

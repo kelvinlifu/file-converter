@@ -1,6 +1,6 @@
 // Offline support: the app shell is cached on install; the libraries in vendor/ are cached the first time they
 // are used. ffmpeg's core comes from jsDelivr and is kept by the page itself (Cache API, see app.js), not here.
-const CACHE = "file-converter-v2";
+const CACHE = "file-converter-v3";
 const SHELL = ["./", "index.html", "app.js", "core.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {

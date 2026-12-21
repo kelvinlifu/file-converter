@@ -35,7 +35,22 @@ test("fitSize only shrinks", () => {
   assert.deepEqual(FC.fitSize(4000, 3000, 1920, 0), { w: 1920, h: 1440, scaled: true });
   assert.deepEqual(FC.fitSize(800, 600, 1920, 0), { w: 800, h: 600, scaled: false });
   const big = FC.fitSize(8000, 6000, 0, 16777216);
-  assert.ok(big.scaled && big.w * big.h <= 16777216 + 8000);
+  assert.ok(big.scaled && big.w * big.h <= 16777216);
+});
+
+test("fitSize never goes over the pixel cap, not even by rounding (iOS refuses a bigger canvas)", () => {
+  const M = 16777216;
+  // iPhone 15/16 photos (24 MP 5712×4284, 48 MP 8064×6048) used to come out at 4730×3547 = 16,777,310
+  for (const [w, h] of [[5712, 4284], [8064, 6048], [4284, 5712], [9248, 6936]]) {
+    const s = FC.fitSize(w, h, 0, M);
+    assert.ok(s.scaled && s.w * s.h <= M, `${w}×${h} -> ${s.w}×${s.h}`);
+    assert.ok(s.w * s.h > M * 0.999, `${w}×${h} shrinks only as much as needed`);
+  }
+  for (let w = 4100; w < 9000; w += 37) for (let h = 3000; h < w; h += 53) {
+    const s = FC.fitSize(w, h, 0, M);
+    assert.ok(s.w * s.h <= M, `${w}×${h} -> ${s.w}×${s.h}`);
+  }
+  assert.deepEqual(FC.fitSize(4096, 4096, 0, M), { w: 4096, h: 4096, scaled: false });
 });
 
 test("parsePageRange", () => {

@@ -521,7 +521,7 @@
             var size = FC.fitSize(vp.width, vp.height, 0, MAX_PIXELS);
             if (size.scaled) vp = page.getViewport({ scale: scale * size.w / vp.width });
             var c = document.createElement("canvas");
-            c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+            c.width = size.w; c.height = size.h;   // fitSize's own numbers: rounding the scaled viewport again could go over the cap
             var ctx = c.getContext("2d");
             ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
             return page.render({ canvas: c, canvasContext: ctx, viewport: vp }).promise.then(function () {

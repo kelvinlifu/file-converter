@@ -74,7 +74,10 @@
     var s = 1;
     if (maxSide > 0 && Math.max(w, h) > maxSide) s = maxSide / Math.max(w, h);
     if (maxPixels > 0 && w * h * s * s > maxPixels) s = Math.sqrt(maxPixels / (w * h));
-    return { w: Math.max(1, Math.round(w * s)), h: Math.max(1, Math.round(h * s)), scaled: s < 1 };
+    var W = Math.max(1, Math.round(w * s)), H = Math.max(1, Math.round(h * s));
+    // Rounding up can land a few pixels over the cap (5712×4284 -> 4730×3547 = 16,777,310), and iOS then refuses the canvas
+    if (maxPixels > 0 && W * H > maxPixels) { W = Math.max(1, Math.floor(w * s)); H = Math.max(1, Math.floor(h * s)); }
+    return { w: W, h: H, scaled: s < 1 };
   }
 
   // ---------- parsing what people type ----------

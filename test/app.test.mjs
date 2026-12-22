@@ -322,6 +322,43 @@ test("video: 取消 during the first download, then 開始轉換 again: one down
   await context.close();
 });
 
+test("video: ffmpeg breaking off mid-run (out of memory) is dropped, so the next try works", { timeout: 240000 }, async () => {
+  const { page, context, errors, outside, coreHits } = await open();
+  // The first ffmpeg worker answers every EXEC with the error an aborted core gives (as after running out of memory), as a broken one would keep doing
+  await page.addInitScript(() => {
+    const Real = window.Worker;
+    window.__workers = 0;
+    window.Worker = function (url, opts) {
+      const w = new Real(url, opts);
+      if (++window.__workers === 1) {
+        const post = w.postMessage.bind(w);
+        w.postMessage = (msg, trans) => {
+          if (msg && msg.type === "EXEC") { setTimeout(() => w.onmessage({ data: { id: msg.id, type: "ERROR", data: "RuntimeError: Aborted(OOM)" } }), 0); return; }
+          return post(msg, trans);
+        };
+      }
+      return w;
+    };
+    window.Worker.prototype = Real.prototype;
+  });
+  await page.reload();
+  await page.click("#tab-video");
+  await page.setInputFiles("#vidFile", fixture("clip.mp4"));
+  await pick(page, "vidFmt", "mp3");
+  await page.click("#vidGo");
+  await page.waitForFunction(() => /完成|轉不了|失敗|中斷/.test(document.getElementById("vidStatus").textContent), null, { timeout: 180000 });
+  assert.match(await page.textContent("#vidStatus"), /中斷了/);
+  assert.equal(await page.isEnabled("#vidGo"), true);
+  await page.click("#vidGo");
+  await page.waitForFunction(() => /完成|轉不了|失敗|中斷/.test(document.getElementById("vidStatus").textContent), null, { timeout: 180000 });
+  assert.equal(await page.textContent("#vidStatus"), "完成");
+  assert.deepEqual(await resultNames(page, "vidResults"), ["clip.mp3"]);
+  assert.equal(await page.evaluate(() => window.__workers), 2);
+  assert.equal(coreHits(), 2);   // the fresh copy came from the Cache API, not a second download
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
 test("tabs: the last tab opened comes back", async () => {
   const { page, context } = await open();
   await page.click("#tab-pdf");

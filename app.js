@@ -423,7 +423,15 @@
         return ff.deleteFile(out).catch(function () {});
       });
     }).catch(function (err) {
-      if (vid.run === run) { vidBar(null); setStatus($("vidStatus"), errText(err), true); }
+      if (vid.run !== run) return;
+      // ffmpeg itself broke off (not a conversion that ended with an exit code): mostly out of memory on a big file.
+      // That copy is left in a broken state, so drop it: the next 開始轉換 loads a fresh one from the cache instead of failing again
+      if (ff && vid.ff === ff && !(err && err.userMessage)) {
+        try { ff.terminate(); } catch (e) {}
+        vid.ff = null;
+        err = userError("轉換中斷了，可能是檔案太大、這台裝置的記憶體不夠。可以選小一點的尺寸或剪短一點再試。");
+      }
+      vidBar(null); setStatus($("vidStatus"), errText(err), true);
     }).finally(function () {
       if (ff && vid.ff === ff) {
         ff.off("log", onLog); ff.off("progress", onProgress);

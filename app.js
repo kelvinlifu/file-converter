@@ -243,10 +243,10 @@
 
   // ---------- 圖片 tab ----------
 
-  var img = { list: [], results: new Results($("imgResults"), $("imgAll")) };
+  var img = { list: [], running: false, results: new Results($("imgResults"), $("imgAll")) };
   function imgChanged() {
     renderPicked($("imgPicked"), img.list, false, imgChanged);
-    $("imgGo").disabled = !img.list.length;
+    $("imgGo").disabled = !img.list.length || img.running;   // picking more while a batch runs mustn't start a second one into the same results
   }
   setupDrop($("imgDrop"), $("imgFiles"), function (files) { img.list = img.list.concat(files); imgChanged(); });
   function imgFmtChanged() { $("imgQualityBox").hidden = radio("imgFmt") === "png"; }
@@ -259,7 +259,7 @@
     var files = img.list.slice(), names = FC.uniqueNames(files.map(function (f) { return FC.outName(f.name, fmt); }));
     var ok = 0, bad = 0;
     img.results.clear();
-    $("imgGo").disabled = true;
+    img.running = true; $("imgGo").disabled = true;
     var chain = Promise.resolve();
     files.forEach(function (f, i) {
       chain = chain.then(function () {
@@ -271,13 +271,14 @@
     });
     chain.then(function () {
       setStatus($("imgStatus"), "完成 " + ok + " 張" + (bad ? "，" + bad + " 張失敗" : ""), bad > 0 && ok === 0);
-      $("imgGo").disabled = !img.list.length;
+      img.running = false; $("imgGo").disabled = !img.list.length;
     });
   });
 
   // ---------- 影音 tab ----------
 
-  var vid = { file: null, ff: null, running: false, results: new Results($("vidResults"), null) };
+  // run: bumped by every start and by 取消, so a run that was cancelled (or overtaken) stops touching the page
+  var vid = { file: null, ff: null, loading: null, running: false, run: 0, results: new Results($("vidResults"), null) };
   function vidChanged() {
     renderPicked($("vidPicked"), vid.file ? [vid.file] : [], false, function () { vid.file = null; vidChanged(); });
     $("vidGo").disabled = !vid.file || vid.running;
@@ -351,9 +352,12 @@
   function getFFmpeg() {
     if (vid.ff) return Promise.resolve(vid.ff);
     setStatus($("vidStatus"), "準備轉檔程式…");
-    return import(abs("vendor/ffmpeg/index.js")).then(function (mod) {
+    // 取消 during the first download doesn't stop it: the next 開始轉換 waits for that one instead of downloading again
+    if (vid.loading) return vid.loading;
+    vid.loading = import(abs("vendor/ffmpeg/index.js")).then(function (mod) {
       return cachedBlobURL(FFMPEG_CORE + "ffmpeg-core.js", "text/javascript").then(function (coreURL) {
         return cachedBlobURL(FFMPEG_CORE + "ffmpeg-core.wasm", "application/wasm", function (got, total) {
+          if (!vid.running) return;   // cancelled: keep 已取消 on screen while it finishes in the background
           setStatus($("vidStatus"), "下載轉檔程式 " + FC.formatBytes(got) + (total ? " / " + FC.formatBytes(total) : "") + "（只有第一次）");
           vidBar(total ? got / total : null);
         }).then(function (wasmURL) {
@@ -364,7 +368,8 @@
     }).catch(function (err) {
       if (err && err.userMessage) throw err;
       throw userError("轉檔程式載入失敗，請確認有網路再試一次");
-    });
+    }).finally(function () { vid.loading = null; });
+    return vid.loading;
   }
 
   $("vidGo").addEventListener("click", function () {
@@ -372,6 +377,7 @@
     var start = FC.parseTime($("vidStart").value), len = FC.parseTime($("vidLen").value);
     if (start === null || len === null) { setStatus($("vidStatus"), "開始時間或長度看不懂，請填秒數或像 1:05 這樣", true); return; }
     vid.results.clear();
+    var run = ++vid.run;
     vid.running = true; $("vidGo").disabled = true; $("vidCancel").hidden = false;
     vidBar(0);
     var outName = FC.outName(file.name, fmt), duration = null, lastLines = [], ff;
@@ -389,7 +395,7 @@
     var inDir = "/in", inPath = inDir + "/" + FC.ffmpegInputName(file.name), out = "output." + fmt, mounted = false;
     getFFmpeg().then(function (f) {
       ff = f;
-      if (!vid.running) throw userError("已取消");
+      if (vid.run !== run) throw userError("已取消");
       setStatus($("vidStatus"), "轉換中…");
       ff.on("log", onLog); ff.on("progress", onProgress);
       return ff.createDir(inDir).catch(function () {}).then(function () {
@@ -417,19 +423,19 @@
         return ff.deleteFile(out).catch(function () {});
       });
     }).catch(function (err) {
-      vidBar(null);
-      if (vid.running) setStatus($("vidStatus"), errText(err), true);
+      if (vid.run === run) { vidBar(null); setStatus($("vidStatus"), errText(err), true); }
     }).finally(function () {
       if (ff && vid.ff === ff) {
         ff.off("log", onLog); ff.off("progress", onProgress);
         if (mounted) ff.unmount(inDir).catch(function () {});
       }
-      vid.running = false; $("vidCancel").hidden = true; vidChanged();
+      if (vid.run === run) { vid.running = false; $("vidCancel").hidden = true; }
+      vidChanged();
     });
   });
 
   $("vidCancel").addEventListener("click", function () {
-    vid.running = false;
+    vid.running = false; vid.run++;
     if (vid.ff) { try { vid.ff.terminate(); } catch (e) {} vid.ff = null; }
     vidBar(null);
     setStatus($("vidStatus"), "已取消");
@@ -462,15 +468,20 @@
     return pdfjsPromise;
   }
 
-  function busy(btn, on) { btn.disabled = on; }
+  // The three modes share the results and the status line: while one runs, none can start (picking more files included)
+  var pdfBusy = false;
+  function busy(on) {
+    pdfBusy = on;
+    $("i2pGo").disabled = on || !i2p.list.length; $("p2iGo").disabled = on || !p2i.file; $("mrgGo").disabled = on || mrg.list.length < 2;
+  }
 
   // 圖片合成 PDF
   var i2p = { list: [] };
-  function i2pChanged() { renderPicked($("i2pPicked"), i2p.list, true, i2pChanged); $("i2pGo").disabled = !i2p.list.length; }
+  function i2pChanged() { renderPicked($("i2pPicked"), i2p.list, true, i2pChanged); $("i2pGo").disabled = !i2p.list.length || pdfBusy; }
   setupDrop($("i2pDrop"), $("i2pFiles"), function (files) { i2p.list = i2p.list.concat(files); i2pChanged(); });
   $("i2pGo").addEventListener("click", function () {
     var files = i2p.list.slice(), mode = radio("i2pPage");
-    pdfResults.clear(); busy($("i2pGo"), true);
+    pdfResults.clear(); busy(true);
     var images = [], chain = loadPdfLib();
     files.forEach(function (f, i) {
       chain = chain.then(function () {
@@ -489,19 +500,19 @@
       pdfResults.add(name, new Blob([bytes], { type: MIME.pdf }), files.length + " 頁");
       setStatus($("pdfStatus"), "完成");
     }).catch(function (err) { setStatus($("pdfStatus"), errText(err), true); })
-      .finally(function () { busy($("i2pGo"), !i2p.list.length); });
+      .finally(function () { busy(false); });
   });
 
   // PDF 轉圖片
   var p2i = { file: null };
   function p2iChanged() {
     renderPicked($("p2iPicked"), p2i.file ? [p2i.file] : [], false, function () { p2i.file = null; p2iChanged(); });
-    $("p2iGo").disabled = !p2i.file;
+    $("p2iGo").disabled = !p2i.file || pdfBusy;
   }
   setupDrop($("p2iDrop"), $("p2iFile"), function (files) { p2i.file = files[0]; p2iChanged(); });
   $("p2iGo").addEventListener("click", function () {
     var file = p2i.file, fmt = radio("p2iFmt"), scale = +$("p2iScale").value, doc;
-    pdfResults.clear(); busy($("p2iGo"), true);
+    pdfResults.clear(); busy(true);
     setStatus($("pdfStatus"), "讀取 PDF…");
     Promise.all([loadPdfjs(), file.arrayBuffer()]).then(function (r) {
       return r[0].getDocument({ data: new Uint8Array(r[1]), isEvalSupported: false }).promise.catch(function (err) {
@@ -537,18 +548,18 @@
       return chain.then(function () { setStatus($("pdfStatus"), "完成 " + pages.length + " 頁"); });
     }).catch(function (err) { setStatus($("pdfStatus"), errText(err), true); })
       .finally(function () {
-        busy($("p2iGo"), !p2i.file);
+        busy(false);
         if (doc) { try { Promise.resolve(doc.destroy()).catch(function () {}); } catch (e) {} }
       });
   });
 
   // 合併 PDF
   var mrg = { list: [] };
-  function mrgChanged() { renderPicked($("mrgPicked"), mrg.list, true, mrgChanged); $("mrgGo").disabled = mrg.list.length < 2; }
+  function mrgChanged() { renderPicked($("mrgPicked"), mrg.list, true, mrgChanged); $("mrgGo").disabled = mrg.list.length < 2 || pdfBusy; }
   setupDrop($("mrgDrop"), $("mrgFiles"), function (files) { mrg.list = mrg.list.concat(files); mrgChanged(); });
   $("mrgGo").addEventListener("click", function () {
     var files = mrg.list.slice();
-    pdfResults.clear(); busy($("mrgGo"), true);
+    pdfResults.clear(); busy(true);
     setStatus($("pdfStatus"), "合併中…");
     Promise.all([loadPdfLib()].concat(files.map(function (f) { return f.arrayBuffer(); }))).then(function (r) {
       return FC.mergePdfs(r[0], r.slice(1).map(function (b) { return new Uint8Array(b); }));
@@ -561,7 +572,7 @@
         err = userError(err.message === "encrypted" ? n + " 有密碼，目前還不能合併" : n + " 讀不了，可能不是 PDF 或檔案壞了");
       }
       setStatus($("pdfStatus"), errText(err), true);
-    }).finally(function () { busy($("mrgGo"), mrg.list.length < 2); });
+    }).finally(function () { busy(false); });
   });
 
   // ---------- 試算表 tab ----------
@@ -586,7 +597,7 @@
     return sheetLib;
   }
 
-  var sht = { list: [], results: new Results($("shtResults"), $("shtAll")), sheets: null };
+  var sht = { list: [], running: false, results: new Results($("shtResults"), $("shtAll")), sheets: null };
 
   function shtWhichOptions(names) {
     var sel = $("shtWhich"), keep = sel.value;
@@ -612,7 +623,7 @@
 
   function shtChanged() {
     renderPicked($("shtPicked"), sht.list, false, shtChanged);
-    $("shtGo").disabled = !sht.list.length;
+    $("shtGo").disabled = !sht.list.length || sht.running;
     sht.sheets = null;
     shtWhichOptions(null);
     if (sht.list.length === 1) {
@@ -628,7 +639,7 @@
   $("shtGo").addEventListener("click", function () {
     var fmt = $("shtFmt").value, which = $("shtWhich").value, files = sht.list.slice();
     var bom = $("shtBom").checked, ok = 0, bad = 0, outs = [];
-    sht.results.clear(); $("shtGo").disabled = true;
+    sht.results.clear(); sht.running = true; $("shtGo").disabled = true;
     loadSheetJS().then(function (XLSX) {
       var chain = Promise.resolve();
       files.forEach(function (f, i) {
@@ -652,7 +663,7 @@
       outs.forEach(function (o, i) { sht.results.add(names[i], o.blob, o.note); });
       setStatus($("shtStatus"), "完成 " + ok + " 個檔案" + (bad ? "，" + bad + " 個失敗" : ""), bad > 0 && ok === 0);
     }).catch(function (err) { setStatus($("shtStatus"), errText(err), true); })
-      .finally(function () { $("shtGo").disabled = !sht.list.length; });
+      .finally(function () { sht.running = false; $("shtGo").disabled = !sht.list.length; });
   });
 
   // ---------- offline ----------

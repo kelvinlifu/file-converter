@@ -331,6 +331,8 @@
   }
 
   // bytes + file name -> { wb, encoding }. opts.raw keeps CSV cells as typed (leading zeros stay).
+  // cellNF keeps each cell's number format: without it a date, a percentage or a currency comes out of xls -> xlsx
+  // or CSV -> xlsx as a bare number (2026/12/22 as 46378).
   function readWorkbook(XLSX, bytes, name, opts) {
     var e = ext(name), raw = !!(opts && opts.raw);
     if (e === "json") {
@@ -341,11 +343,22 @@
     }
     if (TEXT_IN.indexOf(e) >= 0 || e === "html" || e === "htm") {
       var d = decodeText(bytes);
-      var o = { type: "string", raw: raw, dense: false };
+      var o = { type: "string", raw: raw, dense: false, cellNF: true };
       if (e === "tsv" || e === "tab") o.FS = "\t";
       return { wb: XLSX.read(d.text, o), encoding: d.encoding };
     }
-    return { wb: XLSX.read(bytes, { type: "array", cellDates: false }), encoding: null };
+    return { wb: XLSX.read(bytes, { type: "array", cellDates: false, cellNF: true }), encoding: null };
+  }
+
+  // JSON has no dates: a date cell is a number with a date format, so give its text as shown (CSV does the same) instead of 46378
+  function datesAsText(XLSX, ws) {
+    var out = {};
+    Object.keys(ws).forEach(function (k) {
+      var c = ws[k];
+      out[k] = k.charAt(0) !== "!" && c && c.t === "n" && c.z && XLSX.SSF.is_date(c.z)
+        ? { t: "s", v: c.w != null ? c.w : XLSX.SSF.format(c.z, c.v) } : c;
+    });
+    return out;
   }
 
   function fileSafe(s) { return String(s).replace(/[\\\/:*?"<>|]+/g, "_").trim() || "Sheet"; }
@@ -370,7 +383,7 @@
     return names.map(function (n) {
       var ws = wb.Sheets[n], data;
       if (spec.text) data = enc(XLSX.utils.sheet_to_csv(ws, { FS: spec.text }), bom && fmt === "csv");
-      else if (spec.json) data = enc(JSON.stringify(XLSX.utils.sheet_to_json(ws, { defval: null }), null, 2), false);
+      else if (spec.json) data = enc(JSON.stringify(XLSX.utils.sheet_to_json(datesAsText(XLSX, ws), { defval: null }), null, 2), false);
       else {
         var one = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(one, ws, n);

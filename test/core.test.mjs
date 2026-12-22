@@ -213,3 +213,25 @@ test("spreadsheets: read CSV / JSON, write every format, Chinese survives", { sk
   assert.deepEqual(FC.readWorkbook(XLSX, one[0].data, "x.xlsx").wb.SheetNames, ["一月"]);
   assert.throws(() => FC.writeSheets(XLSX, wb, "csv", "沒有這張", "帳", {}), /no-sheet/);
 });
+
+test("spreadsheets: dates and other number formats survive CSV / Excel -> xlsx, and JSON gives a date as its text", { skip }, () => {
+  const cell = (wb, ref) => wb.Sheets[wb.SheetNames[0]][ref];
+  // A CSV date is stored as a number (46378 = 2026/12/22) with a date format; without the format the xlsx shows 46378
+  const csv = FC.readWorkbook(XLSX, new TextEncoder().encode("日期,金額\n2026/12/22,1200\n"), "a.csv").wb;
+  const fromCsv = FC.readWorkbook(XLSX, FC.writeSheets(XLSX, csv, "xlsx", "all", "a", {})[0].data, "a.xlsx").wb;
+  assert.equal(cell(fromCsv, "A2").v, 46378);
+  assert.ok(XLSX.SSF.is_date(cell(fromCsv, "A2").z), "the date keeps a date format: " + cell(fromCsv, "A2").z);
+  // An Excel file's own formats carry over to the new file
+  const src = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(src, XLSX.utils.aoa_to_sheet([["日期", "金額"], [{ t: "n", v: 46378, z: "yyyy/m/d" }, { t: "n", v: 1200, z: "#,##0" }]]), "帳");
+  const xl = FC.readWorkbook(XLSX, new Uint8Array(XLSX.write(src, { bookType: "xlsx", type: "array" })), "old.xlsx").wb;
+  const back = FC.readWorkbook(XLSX, FC.writeSheets(XLSX, xl, "xlsx", "all", "old", {})[0].data, "new.xlsx").wb;
+  assert.equal(cell(back, "A2").w, "2026/12/22");
+  assert.equal(cell(back, "B2").w, "1,200");
+  // JSON: the date as shown, numbers still numbers
+  const json = JSON.parse(new TextDecoder().decode(FC.writeSheets(XLSX, xl, "json", "all", "old", {})[0].data));
+  assert.deepEqual(json, [{ 日期: "2026/12/22", 金額: 1200 }]);
+  const csvJson = JSON.parse(new TextDecoder().decode(FC.writeSheets(XLSX, csv, "json", "all", "a", {})[0].data));
+  assert.equal(typeof csvJson[0]["日期"], "string");
+  assert.equal(csvJson[0]["金額"], 1200);
+});

@@ -216,6 +216,16 @@ test("video: MP4 to MP3 and GIF with ffmpeg.wasm; the core downloads once", { ti
   assert.equal(Buffer.from(gif.subarray(0, 6)).toString(), "GIF89a");
   assert.equal(coreHits(), 2);   // loaded once per page
 
+  // An odd width and height (161×121, as a cropped phone clip can be) still converts to MP4: x264 needs them even
+  await page.setInputFiles("#vidFile", fixture("odd.mp4"));
+  await pick(page, "vidFmt", "mp4");
+  await page.fill("#vidLen", "");
+  await page.click("#vidGo");
+  await page.waitForFunction(() => document.querySelector("#vidResults .n")?.textContent === "odd.mp4" || /轉不了|失敗/.test(document.getElementById("vidStatus").textContent), null, { timeout: 120000 });
+  assert.equal(await page.textContent("#vidStatus"), "完成");
+  const mp4 = await resultBytes(page, "vidResults");
+  assert.equal(Buffer.from(mp4.subarray(4, 8)).toString(), "ftyp");
+
   // A second page reads the core from the Cache API, not the network.
   const second = await context.newPage();
   await second.route("https://cdn.jsdelivr.net/**", (r) => { outside.push("second:" + r.request().url()); return r.abort(); });

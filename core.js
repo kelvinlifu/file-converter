@@ -127,7 +127,8 @@
     var scale = h ? "scale=-2:'min(" + h + ",ih)'" : "";
     switch (opts.format) {
       case "mp4":
-        if (scale) a.push("-vf", scale);
+        // x264 with yuv420p needs an even width and height: a cropped clip of 161×121 (or one under 720 with an odd height) fails otherwise
+        a.push("-vf", h ? "scale=-2:'trunc(min(" + h + ",ih)/2)*2'" : "scale=trunc(iw/2)*2:trunc(ih/2)*2");
         a.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart");
         break;

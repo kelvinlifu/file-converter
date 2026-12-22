@@ -81,8 +81,11 @@ test("parseTime", () => {
 
 test("videoArgs", () => {
   assert.deepEqual(FC.videoArgs({ input: "/in/input.mov", output: "output.mp4", format: "mp4", height: 720 }),
-    ["-i", "/in/input.mov", "-vf", "scale=-2:'min(720,ih)'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+    ["-i", "/in/input.mov", "-vf", "scale=-2:'trunc(min(720,ih)/2)*2'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
      "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-y", "output.mp4"]);
+  // Original size too: an odd width or height is rounded down to even, which x264 needs
+  assert.deepEqual(FC.videoArgs({ input: "i", output: "o.mp4", format: "mp4", height: 0 }).slice(2, 4), ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"]);
+  assert.ok(FC.videoArgs({ input: "i", output: "o.webm", format: "webm", height: 720 }).includes("scale=-2:'min(720,ih)'"));
   const trimmed = FC.videoArgs({ input: "i", output: "o.mp3", format: "mp3", start: 5, duration: 10 });
   assert.deepEqual(trimmed, ["-ss", "5", "-i", "i", "-t", "10", "-vn", "-c:a", "libmp3lame", "-q:a", "2", "-y", "o.mp3"]);
   const gif = FC.videoArgs({ input: "i", output: "o.gif", format: "gif", gifWidth: 320, gifFps: 5 });

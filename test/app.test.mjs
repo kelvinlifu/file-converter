@@ -90,6 +90,14 @@ const blobType = (page, list, n = 0) => page.evaluate(async ([list, n]) => {
   return (await (await fetch(a.href)).blob()).type;
 }, [list, n]);
 
+// Holds requests whose address ends in `suffix` until release(); asked resolves once one has come in.
+async function hold(page, suffix) {
+  let asked, release;
+  const seen = new Promise((r) => (asked = r)), held = new Promise((r) => (release = r));
+  await page.route((url) => url.href.endsWith(suffix), async (r) => { asked(); await held; await r.fallback(); });
+  return { asked: seen, release };
+}
+
 async function makePdf(pages) {
   const doc = await PDFLib.PDFDocument.create();
   for (let i = 0; i < pages; i++) doc.addPage([200, 300]).drawText("p" + (i + 1), { x: 20, y: 250, size: 24 });
@@ -135,6 +143,23 @@ test("images: a file that isn't a picture fails on its own line", async () => {
   await page.waitForFunction(() => /完成/.test(document.getElementById("imgStatus").textContent));
   assert.match(await page.textContent("#imgStatus"), /完成 1 張，1 張失敗/);
   assert.match(await page.textContent("#imgResults li.bad"), /讀不了這張圖片/);
+  await context.close();
+});
+
+test("images: picking more while a batch runs doesn't start a second batch into the same results", async () => {
+  const { page, context, errors, outside } = await open();
+  const heic = await hold(page, "/vendor/heic-to.js");
+  await page.setInputFiles("#imgFiles", [fixture("photo.heic")]);
+  await page.click("#imgGo");
+  await heic.asked;
+  await page.setInputFiles("#imgFiles", [fixture("photo.png")]);
+  assert.equal(await page.$$eval("#imgPicked li", (l) => l.length), 2);
+  assert.equal(await page.isDisabled("#imgGo"), true);
+  heic.release();
+  await page.waitForFunction(() => /完成/.test(document.getElementById("imgStatus").textContent), null, { timeout: 60000 });
+  assert.deepEqual(await resultNames(page, "imgResults"), ["photo.jpg"]);
+  assert.equal(await page.isDisabled("#imgGo"), false);
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
   await context.close();
 });
 
@@ -195,6 +220,31 @@ test("PDF: merge keeps the order and every page; a broken file is named", async 
   await context.close();
 });
 
+test("PDF: while one mode runs, picking files in it or another mode doesn't let a second run start", async () => {
+  const { page, context, errors, outside } = await open();
+  const lib = await hold(page, "/vendor/pdf-lib.min.js");
+  await page.click("#tab-pdf");
+  await page.click("button[data-mode='merge']");
+  await page.setInputFiles("#mrgFiles", [
+    { name: "a.pdf", mimeType: "application/pdf", buffer: await makePdf(2) },
+    { name: "b.pdf", mimeType: "application/pdf", buffer: await makePdf(1) },
+  ]);
+  await page.click("#mrgGo");
+  await lib.asked;
+  await page.setInputFiles("#mrgFiles", [{ name: "c.pdf", mimeType: "application/pdf", buffer: await makePdf(1) }]);
+  assert.equal(await page.isDisabled("#mrgGo"), true);
+  await page.click("button[data-mode='img2pdf']");
+  await page.setInputFiles("#i2pFiles", [fixture("photo.jpg")]);
+  assert.equal(await page.isDisabled("#i2pGo"), true);   // the modes share the results and the status line
+  lib.release();
+  await page.waitForFunction(() => /完成/.test(document.getElementById("pdfStatus").textContent));
+  assert.match(await page.textContent("#pdfStatus"), /共 3 頁/);
+  assert.equal(await page.isDisabled("#i2pGo"), false);
+  assert.equal(await page.isDisabled("#mrgGo"), false);
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
 test("video: MP4 to MP3 and GIF with ffmpeg.wasm; the core downloads once", { timeout: 240000 }, async () => {
   const { page, context, errors, outside, coreHits } = await open();
   await page.click("#tab-video");
@@ -248,6 +298,27 @@ test("video: start/length that make no sense are caught before anything loads", 
   await page.click("#vidGo");
   assert.match(await page.textContent("#vidStatus"), /看不懂/);
   assert.equal(coreHits(), 0);
+  await context.close();
+});
+
+test("video: 取消 during the first download, then 開始轉換 again: one download, one result", { timeout: 240000 }, async () => {
+  const { page, context, errors, outside, coreHits } = await open();
+  const wasm = await hold(page, "/ffmpeg-core.wasm");
+  await page.click("#tab-video");
+  await page.setInputFiles("#vidFile", fixture("clip.mp4"));
+  await pick(page, "vidFmt", "mp3");
+  await page.click("#vidGo");
+  await wasm.asked;
+  await page.click("#vidCancel");
+  assert.equal(await page.textContent("#vidStatus"), "已取消");
+  await page.click("#vidGo");
+  wasm.release();
+  await page.waitForFunction(() => /完成|轉不了|失敗/.test(document.getElementById("vidStatus").textContent), null, { timeout: 180000 });
+  assert.equal(await page.textContent("#vidStatus"), "完成");
+  assert.deepEqual(await resultNames(page, "vidResults"), ["clip.mp3"]);
+  assert.equal(coreHits(), 2);   // ffmpeg-core.js and the wasm, once each: the second start waited for the first download
+  assert.equal(await page.isHidden("#vidCancel"), true);
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
   await context.close();
 });
 

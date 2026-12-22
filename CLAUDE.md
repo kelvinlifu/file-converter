@@ -12,7 +12,7 @@
 - `index.html`: markup and CSS (four tabs: 圖片 / 影音 / PDF / 試算表).
 - `app.js`: the page (one IIFE). `core.js`: pure helpers (names, page ranges, times, ffmpeg arguments, zip writer, pdf-lib calls), loaded as `window.FC` in the page and with `require` in node.
 - `vendor/`: third-party libraries, unmodified; see `vendor/README.md` for versions, sources and licenses.
-- `sw.js`: offline shell, network-first with a 3-second fallback (same as currency-converter). Bump `CACHE` when cached files change.
+- `sw.js`: offline shell, network-first with a 3-second fallback (same as currency-converter). Bump `CACHE` when cached files change; `activate` carries the `vendor/` files (cached the first time they are used, not on install) over from the old cache, so they still work offline after an update.
 
 ## Design
 

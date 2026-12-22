@@ -43,6 +43,27 @@ test("activate removes old app caches but keeps the ffmpeg core", async () => {
   assert.deepEqual(ctx.deleted, ["file-converter-v0"]);
 });
 
+test("activate carries vendor/ over from the old cache, so the libraries still work offline after an update", async () => {
+  const lib = "https://x.test/vendor/pdf-lib.min.js", app = "https://x.test/app.js";
+  const stores = { "file-converter-v0": new Map([[lib, new Response("lib")], [app, new Response("old app")]]), "file-converter-ffmpeg-core-0.12.10": new Map() };
+  const url = (r) => (typeof r === "string" ? r : r.url);
+  const open = async (k) => {
+    const m = (stores[k] ??= new Map());
+    return { keys: async () => [...m.keys()].map((u) => ({ url: u })), match: async (r) => m.get(url(r)), put: async (r, res) => { m.set(url(r), res); } };
+  };
+  const listeners = {};
+  vm.runInNewContext(src, {
+    self: { addEventListener: (t, f) => { listeners[t] = f; }, skipWaiting: () => {}, clients: { claim: () => {} } },
+    location: { origin: "https://x.test" }, URL, Response, Promise, setTimeout,
+    caches: { open, keys: async () => Object.keys(stores), delete: async (k) => delete stores[k] },
+  });
+  let wait; listeners.activate({ waitUntil: (p) => { wait = p; } }); await wait;
+  const CACHE = vm.runInNewContext(src + ";CACHE", { self: { addEventListener() {} } });
+  assert.deepEqual(Object.keys(stores).sort(), [CACHE, "file-converter-ffmpeg-core-0.12.10"].sort());
+  assert.equal(await stores[CACHE].get(lib).text(), "lib");
+  assert.equal(stores[CACHE].has(app), false);   // the shell comes fresh from install, not from the old cache
+});
+
 test("network first, cached copy when offline, other origins untouched", async () => {
   let online = true;
   const { listeners, store } = load({ net: async (req) => { if (!online) throw new Error("offline"); return new Response("net:" + req.url); } });

@@ -9,6 +9,12 @@
 
   var FFMPEG_CORE = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/";
   var FFMPEG_CACHE = "file-converter-ffmpeg-core-0.12.10";
+  // Checked by hash like SheetJS: the core runs the picked file, so bytes from jsDelivr (or the cache) that aren't @ffmpeg/core 0.12.10's are refused.
+  // From the npm tarball that package-lock.json pins (its sha512 checked); the tests answer jsDelivr with node_modules' copy, so they check these too
+  var FFMPEG_SHA384 = {
+    "ffmpeg-core.js": "9KlAmgHu5wDqdgQvFhQGZOtKdCwGcMppDhM/kBkUpZ5LS7KGuAHbE+NgtJQEf84i",
+    "ffmpeg-core.wasm": "U1VDhkPYrM3wTCT4/vjSpSsKqG/UjljYrYCI4hBSJ02svbCkxuCi6U6u/peg5vpW"
+  };
   var MAX_PIXELS = 16777216;            // iOS Safari refuses bigger canvases
   var TAB_KEY = "file-converter-tab";
   // SheetJS Community Edition comes from its own CDN (the npm registry only has an old version). Checked by hash.
@@ -319,6 +325,7 @@
   // Fetch url once and keep it in the Cache API (cacheName), so a library downloads only the first time.
   // With `hash` (base64 SHA-384), bytes that don't match are refused, cached copy or not.
   function cachedBlobURL(url, mime, onProgress, cacheName, hash) {
+    var checked = false;   // a fresh download is hashed before it is cached: no need to hash those bytes again below (the wasm is 32 MB)
     var cachePromise = (typeof caches !== "undefined" ? caches.open(cacheName || FFMPEG_CACHE) : Promise.reject()).catch(function () { return null; });
     return cachePromise.then(function (cache) {
       return (cache ? cache.match(url) : Promise.resolve(null)).then(function (hit) {
@@ -344,15 +351,16 @@
         }).then(function (buf) {
           return (hash ? sha384(buf) : Promise.resolve(null)).then(function (h) {
             if (hash && h !== hash) throw userError("下載到的程式檔跟預期的不一樣，為了安全先停止");
+            checked = true;
             if (cache) cache.put(url, new Response(buf.slice(0), { headers: { "content-type": mime } })).catch(function () {});
             return buf;
           });
         });
       });
     }).then(function (buf) {
-      return (hash ? sha384(buf) : Promise.resolve(null)).then(function (h) {
+      return (hash && !checked ? sha384(buf) : Promise.resolve(hash)).then(function (h) {
         if (hash && h !== hash) {
-          if (typeof caches !== "undefined") caches.open(cacheName).then(function (c) { c.delete(url); }).catch(function () {});
+          if (typeof caches !== "undefined") caches.open(cacheName || FFMPEG_CACHE).then(function (c) { c.delete(url); }).catch(function () {});
           throw userError("下載到的程式檔跟預期的不一樣，為了安全先停止");
         }
         return URL.createObjectURL(new Blob([buf], { type: mime }));
@@ -366,12 +374,12 @@
     // 取消 during the first download doesn't stop it: the next 開始轉換 waits for that one instead of downloading again
     if (vid.loading) return vid.loading;
     vid.loading = import(abs("vendor/ffmpeg/index.js")).then(function (mod) {
-      return cachedBlobURL(FFMPEG_CORE + "ffmpeg-core.js", "text/javascript").then(function (coreURL) {
+      return cachedBlobURL(FFMPEG_CORE + "ffmpeg-core.js", "text/javascript", null, FFMPEG_CACHE, FFMPEG_SHA384["ffmpeg-core.js"]).then(function (coreURL) {
         return cachedBlobURL(FFMPEG_CORE + "ffmpeg-core.wasm", "application/wasm", function (got, total) {
           if (!vid.running) return;   // cancelled: keep 已取消 on screen while it finishes in the background
           setStatus($("vidStatus"), "下載轉檔程式 " + FC.formatBytes(got) + (total ? " / " + FC.formatBytes(total) : "") + "（只有第一次）");
           vidBar(total ? got / total : null);
-        }).then(function (wasmURL) {
+        }, FFMPEG_CACHE, FFMPEG_SHA384["ffmpeg-core.wasm"]).then(function (wasmURL) {
           var ff = new mod.FFmpeg();
           return ff.load({ coreURL: coreURL, wasmURL: wasmURL }).then(function () { vid.ff = ff; return ff; });
         });

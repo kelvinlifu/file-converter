@@ -304,6 +304,22 @@ test("video: start/length that make no sense are caught before anything loads", 
   await context.close();
 });
 
+test("video: an ffmpeg core that isn't the pinned version's bytes is refused, and not kept in the cache", async () => {
+  const { page, context, errors, outside } = await open();
+  const CORE_JS = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core.js";
+  await page.route(CORE_JS, (r) => r.fulfill({ status: 200, body: "self.tampered = true;", headers: { "access-control-allow-origin": "*", "content-type": "text/javascript" } }));
+  await page.click("#tab-video");
+  await page.setInputFiles("#vidFile", fixture("clip.mp4"));
+  await pick(page, "vidFmt", "mp3");
+  await page.click("#vidGo");
+  await page.waitForFunction(() => document.getElementById("vidStatus").classList.contains("err"), null, { timeout: 60000 });
+  assert.match(await page.textContent("#vidStatus"), /跟預期的不一樣/);
+  assert.equal(await page.evaluate(async (u) => !!(await (await caches.open("file-converter-ffmpeg-core-0.12.10")).match(u)), CORE_JS), false);
+  assert.equal(await page.isDisabled("#vidGo"), false);
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
 test("video: 取消 during the first download, then 開始轉換 again: one download, one result", { timeout: 240000 }, async () => {
   const { page, context, errors, outside, coreHits } = await open();
   const wasm = await hold(page, "/ffmpeg-core.wasm");

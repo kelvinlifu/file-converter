@@ -632,3 +632,44 @@ test("sheets: a read error about the one file picked goes away once that file is
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+// What runs past its card or off the page, or is squeezed to a sliver (a word a character to a line), read in the page.
+// A phone zoomed to 150 % / 200 % is the same page at 2/3 / 1/2 the width in CSS px (390 -> 260 / 195).
+const OVERFLOW = () => {
+  const out = [], vw = document.documentElement.clientWidth;
+  if (document.documentElement.scrollWidth > vw + 1) out.push(`page ${document.documentElement.scrollWidth} px wide in ${vw}`);
+  const name = (e) => e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") + (typeof e.className === "string" && e.className ? "." + e.className.trim().split(/\s+/).join(".") : "") + ` "${e.textContent.trim().slice(0, 12)}"`;
+  for (const e of document.querySelectorAll(".wrap *")) {
+    const r = e.getBoundingClientRect();
+    if (!r.width || !r.height || e.closest("[hidden], option, svg")) continue;
+    const box = e.parentElement.closest(".card, .tabs, header");
+    if (box) {
+      const b = box.getBoundingClientRect();
+      if (r.right > b.right + 1 || r.left < b.left - 1) out.push(`${name(e)} ${Math.round(r.left)}–${Math.round(r.right)} outside ${Math.round(b.left)}–${Math.round(b.right)}`);
+    }
+    if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === "visible" && e.children.length === 0) out.push(`${name(e)} text runs out: ${e.scrollWidth} in ${e.clientWidth}`);
+    const text = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join("");
+    if (text.length >= 2 && r.width < parseFloat(getComputedStyle(e).fontSize) * 2.5) out.push(`${name(e)} squeezed to ${Math.round(r.width)} px`);
+  }
+  return out;
+};
+
+test("look: zoomed to 150 % and 200 % on a phone (260 / 195 px), tabs, options, picked files and results stay inside their cards", async () => {
+  const { page, context, errors } = await open({ viewport: { width: 390, height: 844 } });
+  await page.setInputFiles("#imgFiles", [fixture("photo.png"), fixture("photo.jpg")]);
+  await page.click("#imgGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("imgStatus").textContent));
+  await page.click("#tab-pdf");
+  await page.setInputFiles("#i2pFiles", [fixture("photo.png"), fixture("photo.jpg")]);
+  const bad = [];
+  for (const width of [260, 195]) {
+    await page.setViewportSize({ width, height: Math.round(width * 844 / 390) });
+    for (const tab of ["image", "video", "pdf", "sheet"]) {
+      await page.click(`#tab-${tab}`);
+      for (const b of await page.evaluate(OVERFLOW)) bad.push(`${tab} at ${width} px: ${b}`);
+    }
+  }
+  assert.deepEqual(bad, [], bad.join("\n"));
+  assert.deepEqual(errors, []);
+  await context.close();
+});

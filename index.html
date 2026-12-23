@@ -98,6 +98,7 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
 .bar { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .14); overflow: hidden; }
 .bar i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .2s; }
 .status { font-size: .88rem; color: var(--muted); margin: 0; }
+.status .count { font-variant-numeric: tabular-nums; }   /* 12.3 MB / 32 MB, 37%: digits the same width, so the words after the running number (（只有第一次）) don't wiggle as it counts */
 .status:empty { margin-top: -14px; }   /* no blank gap under the button before anything is said (kept on the page: it is aria-live) */
 .picked:empty, .results:empty { display: none; }
 .status.err { color: var(--warn); font-weight: 700; }

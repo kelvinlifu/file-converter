@@ -80,6 +80,38 @@
     return { w: W, h: H, scaled: s < 1 };
   }
 
+  // The pixel size a JPEG / PNG / GIF / WebP header gives, read without decoding the picture: { w, h }, or null when
+  // the bytes are none of those or the size isn't in them (a JPEG's comes after its EXIF, so pass the first 256 KB or so).
+  // Before EXIF rotation: only the area is meant to be used.
+  function imageSize(b) {
+    if (!b || b.length < 26) return null;
+    var be16 = function (i) { return b[i] << 8 | b[i + 1]; }, le16 = function (i) { return b[i] | b[i + 1] << 8; };
+    var be32 = function (i) { return (b[i] << 24 >>> 0) + (b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]); };
+    var str = function (i, n) { return String.fromCharCode.apply(null, Array.prototype.slice.call(b, i, i + n)); };
+    if (b[0] === 0x89 && str(1, 3) === "PNG" && str(12, 4) === "IHDR") return { w: be32(16), h: be32(20) };
+    if (str(0, 4) === "GIF8") return { w: le16(6), h: le16(8) };
+    if (str(0, 4) === "RIFF" && str(8, 4) === "WEBP") {
+      var kind = str(12, 4);
+      if (kind === "VP8X" && b.length >= 30) return { w: (b[24] | b[25] << 8 | b[26] << 16) + 1, h: (b[27] | b[28] << 8 | b[29] << 16) + 1 };
+      if (kind === "VP8L" && b[20] === 0x2f) return { w: (b[21] | (b[22] & 0x3f) << 8) + 1, h: ((b[22] >> 6) | b[23] << 2 | (b[24] & 0x0f) << 10) + 1 };
+      if (kind === "VP8 " && b.length >= 30 && b[23] === 0x9d && b[24] === 0x01 && b[25] === 0x2a) return { w: le16(26) & 0x3fff, h: le16(28) & 0x3fff };
+      return null;
+    }
+    if (b[0] === 0xff && b[1] === 0xd8) {
+      for (var i = 2; i + 9 < b.length;) {
+        if (b[i] !== 0xff) return null;
+        var m = b[i + 1];
+        if (m === 0xff) { i++; continue; }                                   // fill byte
+        if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }   // markers without a length
+        if (m === 0xd9 || m === 0xda) return null;                         // end, or the picture data started: no size before it
+        // SOF0-15 (not DHT C4, JPG C8, DAC CC): precision, then height and width
+        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: be16(i + 7), h: be16(i + 5) };
+        i += 2 + be16(i + 2);
+      }
+    }
+    return null;
+  }
+
   // ---------- parsing what people type ----------
 
   // "" -> all pages; "1-3, 5" -> [1,2,3,5]; "3-" -> 3..total. Returns null when it doesn't make sense.
@@ -398,7 +430,7 @@
 
   return {
     ext: ext, baseName: baseName, outName: outName, uniqueNames: uniqueNames, formatBytes: formatBytes,
-    isHeic: isHeic, isPdf: isPdf, fitSize: fitSize, parsePageRange: parsePageRange, parseTime: parseTime,
+    isHeic: isHeic, isPdf: isPdf, imageSize: imageSize, fitSize: fitSize, parsePageRange: parsePageRange, parseTime: parseTime,
     VIDEO_OUT: VIDEO_OUT, videoArgs: videoArgs, ffmpegInputName: ffmpegInputName, progressRatio: progressRatio,
     parseDuration: parseDuration, crc32: crc32, SHEET_OUT: SHEET_OUT, decodeText: decodeText, jsonToWorkbook: jsonToWorkbook,
     readWorkbook: readWorkbook, writeSheets: writeSheets, safeSheetName: safeSheetName, makeZip: makeZip, imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, A4: A4

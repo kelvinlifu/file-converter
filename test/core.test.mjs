@@ -235,3 +235,24 @@ test("spreadsheets: dates and other number formats survive CSV / Excel -> xlsx, 
   assert.equal(typeof csvJson[0]["日期"], "string");
   assert.equal(csvJson[0]["金額"], 1200);
 });
+
+test("imageSize reads a picture's size from its header, without decoding it", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const fixture = (n) => new Uint8Array(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "fixtures", n)));
+  assert.deepEqual(FC.imageSize(fixture("photo.jpg")), { w: 64, h: 48 });
+  assert.deepEqual(FC.imageSize(fixture("photo.png")), { w: 64, h: 48 });
+  const bytes = (...parts) => new Uint8Array(parts.flatMap((p) => (typeof p === "string" ? [...p].map((c) => c.charCodeAt(0)) : p)));
+  const pad = (n) => new Array(n).fill(0);
+  assert.deepEqual(FC.imageSize(bytes("GIF89a", [0xd2, 0x04, 0x37, 0x02], pad(20))), { w: 1234, h: 567 });
+  // JPEG: an EXIF segment (skipped by its length) and a fill byte before a progressive SOF2
+  const app1 = [0xff, 0xe1, 0x00, 0x08, ...pad(6)];
+  assert.deepEqual(FC.imageSize(bytes([0xff, 0xd8], app1, [0xff, 0xff, 0xc2, 0x00, 0x11, 0x08, 0x2b, 0x5c, 0x4e, 0x20], pad(20))), { w: 20000, h: 11100 });
+  assert.equal(FC.imageSize(bytes([0xff, 0xd8], app1, [0xff, 0xda, 0x00, 0x08], pad(20))), null);   // picture data before any size
+  // WebP: extended (VP8X), lossless (VP8L) and lossy (VP8 ) headers of a 1234 × 567 picture
+  const riff = (kind, body) => bytes("RIFF", pad(4), "WEBP", kind, pad(4), body, pad(10));
+  assert.deepEqual(FC.imageSize(riff("VP8X", [0x10, 0, 0, 0, 0xd1, 0x04, 0x00, 0x36, 0x02, 0x00])), { w: 1234, h: 567 });
+  assert.deepEqual(FC.imageSize(riff("VP8L", [0x2f, 0xd1, 0x84, 0x8d, 0x00])), { w: 1234, h: 567 });
+  assert.deepEqual(FC.imageSize(riff("VP8 ", [0, 0, 0, 0x9d, 0x01, 0x2a, 0xd2, 0x04, 0x37, 0x02])), { w: 1234, h: 567 });
+  assert.equal(FC.imageSize(bytes("not a picture at all, just text")), null);
+  assert.equal(FC.imageSize(null), null);
+});

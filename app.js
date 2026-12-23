@@ -16,6 +16,10 @@
     "ffmpeg-core.wasm": "U1VDhkPYrM3wTCT4/vjSpSsKqG/UjljYrYCI4hBSJ02svbCkxuCi6U6u/peg5vpW"
   };
   var MAX_PIXELS = 16777216;            // iOS Safari refuses bigger canvases
+  // A picture is decoded whole before it is scaled down: 4 bytes a pixel, so a 200 MP photo takes 800 MB, which closes a phone's tab.
+  // On a phone, one bigger than this (by its header, see FC.imageSize) is refused up front instead; 108 MP phone photos still go
+  var MAX_DECODE = 120e6;
+  var PHONE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform || ""));
   var TAB_KEY = "file-converter-tab";
   // SheetJS Community Edition comes from its own CDN (the npm registry only has an old version). Checked by hash.
   var SHEETJS_URL = "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
@@ -49,6 +53,19 @@
   function setStatus(el, text, isErr) {
     el.textContent = text || "";
     el.classList.toggle("err", !!isErr);
+  }
+
+  // A status line whose middle keeps changing (a percentage, the bytes downloaded): the status lines are aria-live, so that part is
+  // aria-hidden and only the words around it are read out once, not every time the number moves (the bar is a progressbar to ask instead)
+  function setCounting(el, before, count, after) {
+    var sp = el.querySelector(".count");
+    if (!sp || el.firstChild.nodeValue !== before || (el.lastChild.nodeValue || "") !== (after || "")) {
+      el.textContent = before;
+      sp = document.createElement("span"); sp.className = "count"; sp.setAttribute("aria-hidden", "true");
+      el.appendChild(sp); el.appendChild(document.createTextNode(after || ""));
+      el.classList.remove("err");
+    }
+    sp.textContent = count;
   }
 
   // Our own messages as they are; anything else (the browser's or a library's, usually English) gets a plain Chinese line first, the original kept in brackets
@@ -203,8 +220,12 @@
   // Returns something drawable with width / height (ImageBitmap or <img>). HEIC goes through heic-to when the
   // browser can't read it itself (Safari can).
   function decodeImage(file) {
-    return createImageBitmap(file).catch(function () {
-      return head(file, 16).then(function (h) {
+    return head(file, 262144).then(function (h) {   // a JPEG's size comes after its EXIF
+      var size = PHONE ? FC.imageSize(h) : null;
+      if (size && size.w * size.h > MAX_DECODE) {
+        throw userError("這張圖片有 " + Math.round(size.w * size.h / 1e6) + " 百萬像素（" + size.w + "×" + size.h + "），手機直接讀可能讓頁面當掉；請先用相簿或電腦縮小再轉");
+      }
+      return createImageBitmap(file).catch(function () {
         if (FC.isHeic(file.name, file.type, h)) {
           return loadScript("vendor/heic-to.js").then(function () {
             return window.HeicTo({ blob: file, type: "bitmap" });
@@ -216,9 +237,9 @@
           img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("decode")); };
           img.src = url;
         });
+      }).catch(function () {
+        throw userError("這個瀏覽器讀不了這張圖片");
       });
-    }).catch(function () {
-      throw userError("這個瀏覽器讀不了這張圖片");
     });
   }
 
@@ -312,6 +333,7 @@
   function vidBar(ratio) {
     $("vidBar").hidden = ratio == null;
     $("vidBar").firstElementChild.style.width = Math.round((ratio || 0) * 100) + "%";
+    $("vidBar").setAttribute("aria-valuenow", Math.round((ratio || 0) * 100));
   }
 
   function sha384(buf) {
@@ -332,13 +354,15 @@
         if (hit) return hit.arrayBuffer();
         return fetch(url).then(function (res) {
           if (!res.ok) throw new Error("HTTP " + res.status);
-          var total = +res.headers.get("content-length") || 0;
+          // A compressed answer's content-length is the compressed size, smaller than what is read: then there is no total to show
+          var enc = res.headers.get("content-encoding"), total = enc && enc !== "identity" ? 0 : +res.headers.get("content-length") || 0;
           if (!res.body || !onProgress) return res.arrayBuffer();
           var reader = res.body.getReader(), chunks = [], got = 0;
           function pump() {
             return reader.read().then(function (r) {
               if (r.done) return;
               chunks.push(r.value); got += r.value.length;
+              if (got > total) total = 0;   // compressed after all (the header wasn't readable cross-origin): never past 100 %
               onProgress(got, total);
               return pump();
             });
@@ -377,7 +401,7 @@
       return cachedBlobURL(FFMPEG_CORE + "ffmpeg-core.js", "text/javascript", null, FFMPEG_CACHE, FFMPEG_SHA384["ffmpeg-core.js"]).then(function (coreURL) {
         return cachedBlobURL(FFMPEG_CORE + "ffmpeg-core.wasm", "application/wasm", function (got, total) {
           if (!vid.running) return;   // cancelled: keep 已取消 on screen while it finishes in the background
-          setStatus($("vidStatus"), "下載轉檔程式 " + FC.formatBytes(got) + (total ? " / " + FC.formatBytes(total) : "") + "（只有第一次）");
+          setCounting($("vidStatus"), "下載轉檔程式 ", FC.formatBytes(got) + (total ? " / " + FC.formatBytes(total) : ""), "（只有第一次）");
           vidBar(total ? got / total : null);
         }, FFMPEG_CACHE, FFMPEG_SHA384["ffmpeg-core.wasm"]).then(function (wasmURL) {
           var ff = new mod.FFmpeg();
@@ -409,7 +433,7 @@
       var total = len > 0 ? len : (duration != null ? Math.max(0, duration - (start || 0)) : null);
       var r = FC.progressRatio(e.time, total);
       if (r == null && e.progress >= 0 && e.progress <= 1) r = e.progress;
-      if (r != null) { vidBar(r); setStatus($("vidStatus"), "轉換中 " + Math.round(r * 100) + "%"); }
+      if (r != null) { vidBar(r); setCounting($("vidStatus"), "轉換中 ", Math.round(r * 100) + "%"); }
     };
     var inDir = "/in", inPath = inDir + "/" + FC.ffmpegInputName(file.name), out = "output." + fmt, mounted = false;
     getFFmpeg().then(function (f) {
@@ -609,7 +633,7 @@
     if (window.XLSX) return Promise.resolve(window.XLSX);
     if (!sheetLib) {
       sheetLib = cachedBlobURL(SHEETJS_URL, "text/javascript", function (got, total) {
-        setStatus($("shtStatus"), "下載 SheetJS " + FC.formatBytes(got) + (total ? " / " + FC.formatBytes(total) : "") + "（只有第一次）");
+        setCounting($("shtStatus"), "下載 SheetJS ", FC.formatBytes(got) + (total ? " / " + FC.formatBytes(total) : ""), "（只有第一次）");
       }, SHEETJS_CACHE, SHEETJS_SHA384).then(function (url) {
         return loadScript(url);
       }).then(function () {
@@ -648,6 +672,12 @@
     });
   }
 
+  // Only what reading the picked file put there (SheetJS's first download, an old read error), never a batch's 轉換中 or 完成
+  function clearSheetNote() {
+    var st = $("shtStatus");
+    if (!sht.running && (st.classList.contains("err") || st.querySelector(".count"))) setStatus(st, "");
+  }
+
   function shtChanged() {
     // A read error was about the file picked then: once the list changes it no longer applies
     if (!sht.running && $("shtStatus").classList.contains("err")) setStatus($("shtStatus"), "");
@@ -657,9 +687,10 @@
     shtWhichOptions(null);
     if (sht.list.length === 1) {
       var f = sht.list[0];
+      // While a batch runs the status line is its (轉換中 n / m…): leave it alone; a bad file then fails on its own line when converted
       loadSheetJS().then(function (XLSX) { return shtRead(f, XLSX); }).then(function (r) {
-        if (sht.list.length === 1 && sht.list[0] === f) { sht.sheets = r.wb.SheetNames; shtWhichOptions(r.wb.SheetNames); setStatus($("shtStatus"), ""); }
-      }).catch(function (err) { if (sht.list[0] === f) setStatus($("shtStatus"), errText(err), true); });
+        if (sht.list.length === 1 && sht.list[0] === f) { sht.sheets = r.wb.SheetNames; shtWhichOptions(r.wb.SheetNames); clearSheetNote(); }
+      }).catch(function (err) { if (sht.list[0] === f && !sht.running) setStatus($("shtStatus"), errText(err), true); });
     }
   }
   setupDrop($("shtDrop"), $("shtFiles"), function (files) { sht.list = sht.list.concat(files); shtChanged(); });

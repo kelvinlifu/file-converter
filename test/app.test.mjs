@@ -45,8 +45,8 @@ after(async () => {
   server?.close();
 });
 
-async function open() {
-  const context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: true });
+async function open(contextOptions) {
+  const context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: true, ...contextOptions });
   const page = await context.newPage();
   const errors = [], outside = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -143,6 +143,21 @@ test("images: a file that isn't a picture fails on its own line", async () => {
   await page.waitForFunction(() => /完成/.test(document.getElementById("imgStatus").textContent));
   assert.match(await page.textContent("#imgStatus"), /完成 1 張，1 張失敗/);
   assert.match(await page.textContent("#imgResults li.bad"), /讀不了這張圖片/);
+  await context.close();
+});
+
+test("images: on a phone a 200 MP picture is refused by its header before it is decoded", async () => {
+  const { page, context, errors } = await open({ userAgent: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36" });
+  // Only the PNG header (20000×10000) and no picture data: a decode would fail with 讀不了, the size check comes first
+  const ihdr = Buffer.alloc(25); ihdr.writeUInt32BE(13, 0); ihdr.write("IHDR", 4); ihdr.writeUInt32BE(20000, 8); ihdr.writeUInt32BE(10000, 12); ihdr[16] = 8; ihdr[17] = 2;
+  const huge = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ihdr, Buffer.alloc(64)]);
+  await page.setInputFiles("#imgFiles", [{ name: "huge.png", mimeType: "image/png", buffer: huge },
+    { name: "photo.png", mimeType: "image/png", buffer: fs.readFileSync(fixture("photo.png")) }]);
+  await page.click("#imgGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("imgStatus").textContent));
+  assert.match(await page.textContent("#imgStatus"), /完成 1 張，1 張失敗/);
+  assert.match(await page.textContent("#imgResults li.bad"), /200 百萬像素（20000×10000）/);
+  assert.deepEqual(errors, []);
   await context.close();
 });
 
@@ -253,9 +268,21 @@ test("video: MP4 to MP3 and GIF with ffmpeg.wasm; the core downloads once", { ti
   await page.click("#tab-video");
   await page.setInputFiles("#vidFile", fixture("clip.mp4"));
   await pick(page, "vidFmt", "mp3");
+  // The status line is aria-live: a number that keeps changing (bytes downloaded, 轉換中 NN%) must be in an aria-hidden part, or it is read out every time
+  await page.evaluate(() => {
+    window.counted = [];
+    new MutationObserver(() => {
+      const el = document.getElementById("vidStatus");
+      if (/\d/.test(el.textContent)) window.counted.push(/\d/.test(Array.from(el.childNodes).filter((n) => !(n.nodeType === 1 && n.getAttribute("aria-hidden") === "true")).map((n) => n.textContent).join("")));
+    }).observe(document.getElementById("vidStatus"), { childList: true, subtree: true, characterData: true });
+  });
   await page.click("#vidGo");
   await page.waitForFunction(() => /完成|轉不了|失敗/.test(document.getElementById("vidStatus").textContent), null, { timeout: 180000 });
   assert.equal(await page.textContent("#vidStatus"), "完成");
+  const counted = await page.evaluate(() => window.counted);
+  assert.ok(counted.length > 0);                       // the download's bytes at least
+  assert.deepEqual(counted.filter((spoken) => spoken), []);
+  assert.equal(await page.getAttribute("#vidBar", "role"), "progressbar");
   assert.deepEqual(await resultNames(page, "vidResults"), ["clip.mp3"]);
   const mp3 = await resultBytes(page, "vidResults");
   assert.ok(mp3.length > 1000 && (mp3[0] === 0x49 || mp3[0] === 0xFF));   // "ID3" tag or a frame header
@@ -459,6 +486,28 @@ test("sheets: several files at once, a bad one fails on its own line", { skip: n
   assert.deepEqual(await page.$$eval("#shtResults li:not(.bad) .n", (els) => els.map((e) => e.textContent)), ["a.xlsx", "c.xlsx"]);
   assert.match(await page.textContent("#shtResults li.bad"), /JSON/);
   assert.deepEqual(sheetRows(Buffer.from(await resultBytes(page, "shtResults", 0)), "x").rows, [["品項", "價格"], ["茶", 30]]);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("sheets: reading the one file picked doesn't wipe a running batch's 轉換中 off the status line", { skip: noSheet }, async () => {
+  const { page, context, errors } = await open();
+  const held = await hold(page, "xlsx.full.min.js");
+  await page.click("#tab-sheet");
+  await page.setInputFiles("#shtFiles", [{ name: "a.csv", mimeType: "text/csv", buffer: Buffer.from("x,y\n1,2\n") }]);   // starts reading it (waits for SheetJS)
+  await held.asked;
+  await page.click("#shtGo");                          // the batch waits for the same download
+  await page.evaluate(() => {
+    window.shown = [];
+    new MutationObserver(() => window.shown.push(document.getElementById("shtStatus").textContent))
+      .observe(document.getElementById("shtStatus"), { childList: true, subtree: true, characterData: true });
+  });
+  held.release();
+  await page.waitForFunction(() => /完成/.test(document.getElementById("shtStatus").textContent));
+  const shown = await page.evaluate(() => window.shown);
+  const from = shown.findIndex((t) => /轉換中/.test(t));
+  assert.ok(from >= 0, JSON.stringify(shown));
+  assert.deepEqual(shown.slice(from).filter((t) => !/轉換中|完成/.test(t)), [], JSON.stringify(shown));
   assert.deepEqual(errors, []);
   await context.close();
 });

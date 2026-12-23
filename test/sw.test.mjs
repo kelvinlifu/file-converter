@@ -80,3 +80,9 @@ test("network first, cached copy when offline, other origins untouched", async (
   listeners.fetch(c.ev);
   assert.equal(c.result(), undefined);
 });
+
+test("the offline shell holds every icon the manifest names (the maskable one too)", () => {
+  const shell = vm.runInNewContext(src + ";SHELL", { self: { addEventListener() {} } });
+  const manifest = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "manifest.webmanifest"), "utf8"));
+  for (const icon of manifest.icons) assert.ok(shell.includes(icon.src), icon.src);
+});

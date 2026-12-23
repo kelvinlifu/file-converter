@@ -414,6 +414,19 @@ test("tabs: the last tab opened comes back", async () => {
   await context.close();
 });
 
+test("look: an empty file list, status line and results leave no blank gap in the card", async () => {
+  const { page, context, errors } = await open();
+  const gaps = () => page.evaluate(() => {
+    const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+    return { top: Math.round(box("#pane-image .field").top - box("#imgDrop").bottom), bottom: Math.round(box("#pane-image").bottom - box("#imgGo").bottom) };
+  });
+  assert.deepEqual(await gaps(), { top: 14, bottom: 17 });   // one 14 px gap; 16 px padding + 1 px border
+  await page.setInputFiles("#imgFiles", [fixture("photo.png")]);
+  assert.equal(await page.isVisible("#imgPicked"), true);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 // ---------- 試算表 ----------
 
 function makeBook() {

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1220">
-<meta name="description" content="在瀏覽器裡轉圖片、影片、PDF，檔案不會上傳">
+<meta name="description" content="在瀏覽器裡轉圖片、影片、PDF、試算表，檔案不會上傳">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
@@ -88,11 +88,13 @@ input[type="range"] { width: 100%; accent-color: var(--brand); }
 .picked li:first-child { border-top: none; }
 .picked li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picked li .s { font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-.picked li button { font: inherit; border: 1px solid var(--line); background: var(--field); color: var(--ink); border-radius: 10px; min-width: 38px; min-height: 38px; cursor: pointer; }
+.picked li button { font: inherit; border: 1px solid var(--line); background: var(--field); color: var(--ink); border-radius: 10px; min-width: 40px; min-height: 40px; cursor: pointer; }
 .picked li button:disabled { opacity: .3; cursor: default; }
 .bar { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .14); overflow: hidden; }
 .bar i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .2s; }
 .status { font-size: .88rem; color: var(--muted); margin: 0; }
+.status:empty { margin-top: -14px; }   /* no blank gap under the button before anything is said (kept on the page: it is aria-live) */
+.picked:empty, .results:empty { display: none; }
 .status.err { color: var(--warn); font-weight: 700; }
 .results { list-style: none; margin: 0; padding: 0; }
 .results li { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 10px; align-items: center; border-top: 1px solid var(--line); padding: 8px 0; }
@@ -107,6 +109,15 @@ input[type="range"] { width: 100%; accent-color: var(--brand); }
 footer { font-size: .78rem; color: var(--muted); padding: 0 6px; display: flex; flex-direction: column; gap: 4px; }
 footer a { color: var(--accent); }
 :focus-visible { outline: 3px solid #ffb400; outline-offset: 2px; }
+/* A mouse gets a hover look (not phones, where it would stick); same as currency-converter */
+@media (hover: hover) {
+  .tabs button[aria-selected="false"]:hover, .seg button[aria-pressed="false"]:hover { color: var(--ink); background: rgba(255, 255, 255, .06); }
+  .seg label:not(:has(input:checked)):hover { color: var(--ink); background: rgba(255, 255, 255, .06); }
+  .ghost:hover:not(:disabled), .picked li button:hover:not(:disabled) { background: rgba(255, 255, 255, .18); }
+  .go:hover:not(:disabled) { background: #dfe7f7; }
+  .drop:not(.over):hover { border-color: rgba(255, 255, 255, .4); }
+  .results a.dl:hover { text-decoration: underline; }
+}
 @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
 </style>
 </head>
@@ -116,7 +127,7 @@ footer a { color: var(--accent); }
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14h6M12.5 11.5 15 14l-2.5 2.5"/></svg></span>
     <div>
       <h1>檔案轉換器</h1>
-      <p>圖片、影片、PDF 都在這台裝置的瀏覽器裡轉，檔案不會上傳。</p>
+      <p>圖片、影片、PDF、試算表都在這台裝置的瀏覽器裡轉，檔案不會上傳。</p>
     </div>
   </header>
 

@@ -1,7 +1,7 @@
 {
   "name": "檔案轉換器",
   "short_name": "檔案轉換",
-  "description": "在瀏覽器裡轉圖片、影片、PDF，檔案不會上傳。",
+  "description": "在瀏覽器裡轉圖片、影片、PDF、試算表，檔案不會上傳。",
   "lang": "zh-Hant-TW",
   "start_url": "./",
   "scope": "./",

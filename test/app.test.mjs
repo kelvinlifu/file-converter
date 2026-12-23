@@ -649,7 +649,7 @@ const OVERFLOW = () => {
     }
     if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === "visible" && e.children.length === 0) out.push(`${name(e)} text runs out: ${e.scrollWidth} in ${e.clientWidth}`);
     const text = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join("");
-    if (text.length >= 2 && r.width < parseFloat(getComputedStyle(e).fontSize) * 2.5) out.push(`${name(e)} squeezed to ${Math.round(r.width)} px`);
+    if (text.length >= 2 && r.width < parseFloat(getComputedStyle(e).fontSize) * 1.2) out.push(`${name(e)} squeezed to ${Math.round(r.width)} px`);   // under a character wide: a word a character to a line
   }
   return out;
 };

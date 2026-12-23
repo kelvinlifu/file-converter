@@ -12,7 +12,7 @@
 - `index.html`: markup and CSS (four tabs: 圖片 / 影音 / PDF / 試算表).
 - `app.js`: the page (one IIFE). `core.js`: pure helpers (names, page ranges, times, ffmpeg arguments, zip writer, pdf-lib calls), loaded as `window.FC` in the page and with `require` in node.
 - `vendor/`: third-party libraries, unmodified; see `vendor/README.md` for versions, sources and licenses.
-- `sw.js`: offline shell, network-first with a 3-second fallback (same as currency-converter). Bump `CACHE` when cached files change; `activate` carries the `vendor/` files (cached the first time they are used, not on install) over from the old cache, so they still work offline after an update.
+- `sw.js`: offline shell, network-first with a 3-second fallback (same as currency-converter). Bump `CACHE` when cached files change. `vendor/` is cache-first in its own cache `LIBS` (`file-converter-libs-<n>`): each library is downloaded the first time it is used and served from that cache from then on (HEIC alone is 0.8 MB compressed, so network-first downloaded it again on every use), and an app update keeps it. Updating a library means bumping `LIBS` too (a new `LIBS` starts empty); `activate` moved the copies that v12 and older kept in the app's cache into `file-converter-libs-1` once.
 
 ## Design
 

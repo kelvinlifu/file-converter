@@ -1,6 +1,7 @@
 Third-party files, copied unmodified from npm (only pdf-lib's trailing sourceMappingURL comment was removed,
 because the .map file is not shipped). To update one, copy the same paths from the new npm version, bump the
-version here, in README.md and in package.json (devDependencies used by the tests), and bump CACHE in sw.js.
+version here, in README.md and in package.json (devDependencies used by the tests), and bump both CACHE and LIBS in sw.js
+(vendor/ is served cache-first from LIBS, so without a new LIBS the old copy would keep being used).
 
 | Path | npm package | Version | From | License |
 | --- | --- | --- | --- | --- |

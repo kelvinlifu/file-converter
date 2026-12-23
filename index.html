@@ -257,7 +257,7 @@ footer a { color: var(--accent); }
           <input type="file" id="mrgFiles" accept="application/pdf,.pdf" multiple>
         </label>
         <ul class="picked" id="mrgPicked"></ul>
-        <button type="button" class="go" id="mrgGo" disabled>合併</button>
+        <button type="button" class="go" id="mrgGo" disabled>合併成一個 PDF</button>
       </div>
     </div>
 
@@ -297,7 +297,7 @@ footer a { color: var(--accent); }
       <p class="hint" id="shtWhichHint">選一個檔案時，可以挑其中一張工作表。</p></div>
     <label class="check"><input type="checkbox" id="shtBom" checked> CSV 加 BOM（Excel 打開中文不會亂碼）</label>
     <label class="check"><input type="checkbox" id="shtRaw"> CSV／TSV 讀進來時全部當文字（保留電話、編號開頭的 0）</label>
-    <p class="hint">第一次轉試算表要先下載約 1 MB 的 SheetJS 程式，之後會存在這台裝置。</p>
+    <p class="hint">第一次轉試算表要先下載約 1 MB 的試算表程式，之後會存在這台裝置。</p>
     <button type="button" class="go" id="shtGo" disabled>開始轉換</button>
     <p class="status" id="shtStatus" aria-live="polite"></p>
     <ul class="results" id="shtResults"></ul>

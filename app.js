@@ -188,7 +188,7 @@
   };
   Results.prototype.fail = function (name, msg) {
     var li = document.createElement("li"); li.className = "bad";
-    var thumb = document.createElement("span"); thumb.className = "thumb"; thumb.textContent = "✕";
+    var thumb = document.createElement("span"); thumb.className = "thumb"; thumb.innerHTML = PICK_ICONS["✕"];   // the same drawn cross as the picked list, not the font's ✕
     var mid = document.createElement("div");
     var n = document.createElement("div"); n.className = "n"; n.textContent = name;
     var s = document.createElement("div"); s.className = "s"; s.textContent = msg;

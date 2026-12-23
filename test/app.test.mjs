@@ -143,6 +143,9 @@ test("images: a file that isn't a picture fails on its own line", async () => {
   await page.waitForFunction(() => /完成/.test(document.getElementById("imgStatus").textContent));
   assert.match(await page.textContent("#imgStatus"), /完成 1 張，1 張失敗/);
   assert.match(await page.textContent("#imgResults li.bad"), /讀不了這張圖片/);
+  // the failed row's picture is the drawn cross (no ✕ character from the font), 24 px, hidden from screen readers
+  const bad = await page.$eval("#imgResults li.bad .thumb", (t) => [t.textContent, t.querySelectorAll("svg[aria-hidden='true'] path").length, Math.round(t.querySelector("svg").getBoundingClientRect().width)]);
+  assert.deepEqual(bad, ["", 1, 24]);
   await context.close();
 });
 

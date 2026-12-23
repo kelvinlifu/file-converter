@@ -79,10 +79,11 @@ select, input[type="text"] {
 }
 select option { background: #16203a; color: var(--ink); }
 input[type="text"]::placeholder { color: #8e9cb3; }   /* at least 4.5:1 on the field (#7f8ea5 was about 4:1) */
-input[type="range"] { width: 100%; accent-color: var(--brand); }
+input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: var(--brand); }   /* as tall as the 長邊最多 list beside it, so the slider sits level with it */
 .go { font: inherit; font-weight: 800; font-size: 1.02rem; color: #0b1220; background: #fff; border: none; border-radius: 99px; min-height: 50px; cursor: pointer; box-shadow: 0 8px 20px rgba(0, 0, 0, .3); }
 .go:disabled { opacity: .35; cursor: default; box-shadow: none; }
 .ghost { font: inherit; font-size: .9rem; font-weight: 600; color: var(--ink); background: rgba(255, 255, 255, .12); border: none; border-radius: 99px; min-height: 40px; padding: 0 16px; cursor: pointer; }
+.ghost:disabled { opacity: .35; cursor: default; }   /* 全部打包下載 while the zip is being made, like .go */
 .check { display: flex; align-items: center; gap: 10px; font-size: .9rem; min-height: 40px; cursor: pointer; }
 .check input { width: 20px; height: 20px; accent-color: var(--brand); flex: none; }
 .hint { font-size: .8rem; color: var(--muted); margin: 0; }

@@ -427,6 +427,25 @@ test("look: an empty file list, status line and results leave no blank gap in th
   await context.close();
 });
 
+test("look: the 畫質 slider sits level with the 長邊最多 list beside it, and a button that is off looks off", async () => {
+  const { page, context, errors } = await open({ viewport: { width: 390, height: 844 } });
+  const level = () => page.evaluate(() => {
+    const r = (id) => document.getElementById(id).getBoundingClientRect();
+    const q = r("imgQuality"), m = r("imgMax");
+    return { top: Math.round(q.top - m.top), bottom: Math.round(q.bottom - m.bottom) };
+  });
+  assert.deepEqual(await level(), { top: 0, bottom: 0 });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  assert.deepEqual(await level(), { top: 0, bottom: 0 });
+  const off = await page.evaluate(() => {
+    const b = document.createElement("button"); b.className = "ghost"; b.disabled = true; document.body.appendChild(b);
+    const o = getComputedStyle(b).opacity; b.remove(); return o;
+  });
+  assert.equal(off, "0.35");   // 全部打包下載 while the zip is being made, like 開始轉換 when it can't start
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("look: on a computer the files and the options sit side by side and the results two to a row; a phone keeps one column", async () => {
   const { page, context, errors, outside } = await open({ viewport: { width: 1280, height: 800 } });
   const box = (sel) => page.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), bottom: Math.round(r.bottom) }; }, sel);

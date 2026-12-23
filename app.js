@@ -165,7 +165,7 @@
     thumb.className = "thumb";
     var mid = document.createElement("div");
     var n = document.createElement("div"); n.className = "n"; n.textContent = name;
-    var s = document.createElement("div"); s.className = "s"; s.textContent = FC.formatBytes(blob.size) + (note ? "・" + note : "");
+    var s = document.createElement("div"); s.className = "s"; s.textContent = FC.formatBytes(blob.size) + (note ? " · " + note : "");
     mid.appendChild(n); mid.appendChild(s);
     var a = document.createElement("a"); a.className = "dl"; a.href = url; a.download = name; a.textContent = "下載"; a.setAttribute("aria-label", "下載 " + name);
     li.appendChild(thumb); li.appendChild(mid); li.appendChild(a);
@@ -633,7 +633,7 @@
     if (window.XLSX) return Promise.resolve(window.XLSX);
     if (!sheetLib) {
       sheetLib = cachedBlobURL(SHEETJS_URL, "text/javascript", function (got, total) {
-        setCounting($("shtStatus"), "下載 SheetJS ", FC.formatBytes(got) + (total ? " / " + FC.formatBytes(total) : ""), "（只有第一次）");
+        setCounting($("shtStatus"), "下載試算表程式 ", FC.formatBytes(got) + (total ? " / " + FC.formatBytes(total) : ""), "（只有第一次）");
       }, SHEETJS_CACHE, SHEETJS_SHA384).then(function (url) {
         return loadScript(url);
       }).then(function () {
@@ -710,7 +710,7 @@
             if (sheet !== "all" && r.wb.SheetNames.indexOf(sheet) < 0) sheet = r.wb.SheetNames[0];
             FC.writeSheets(XLSX, r.wb, fmt, sheet, FC.baseName(f.name), { bom: bom }).forEach(function (o) {
               var note = o.sheets > 1 ? o.sheets + " 張工作表" : "";
-              if (r.encoding && r.encoding !== "UTF-8") note = (note ? note + "・" : "") + "原檔是 " + r.encoding;
+              if (r.encoding && r.encoding !== "UTF-8") note = (note ? note + " · " : "") + "原檔是 " + r.encoding;
               outs.push({ name: o.name, blob: new Blob([o.data], { type: o.mime }), note: note });
             });
             ok++;

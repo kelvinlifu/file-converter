@@ -415,7 +415,7 @@ test("tabs: the last tab opened comes back", async () => {
 });
 
 test("look: an empty file list, status line and results leave no blank gap in the card", async () => {
-  const { page, context, errors } = await open();
+  const { page, context, errors } = await open({ viewport: { width: 390, height: 844 } });   // a phone: one column
   const gaps = () => page.evaluate(() => {
     const box = (sel) => document.querySelector(sel).getBoundingClientRect();
     return { top: Math.round(box("#pane-image .field").top - box("#imgDrop").bottom), bottom: Math.round(box("#pane-image").bottom - box("#imgGo").bottom) };
@@ -424,6 +424,28 @@ test("look: an empty file list, status line and results leave no blank gap in th
   await page.setInputFiles("#imgFiles", [fixture("photo.png")]);
   assert.equal(await page.isVisible("#imgPicked"), true);
   assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("look: on a computer the files and the options sit side by side and the results two to a row; a phone keeps one column", async () => {
+  const { page, context, errors, outside } = await open({ viewport: { width: 1280, height: 800 } });
+  const box = (sel) => page.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), bottom: Math.round(r.bottom) }; }, sel);
+  const drop = await box("#imgDrop"), field = await box("#pane-image .field"), pane = await box("#pane-image"), setup = await box("#pane-image .setup");
+  assert.ok(field.x >= drop.x + drop.w, JSON.stringify({ drop, field }));
+  assert.equal(field.y, drop.y);
+  assert.ok(pane.w <= 1040, JSON.stringify(pane));
+  assert.equal(pane.bottom - setup.bottom, 17);   // still no blank band under the button: 16 px padding + 1 px border
+  await page.setInputFiles("#imgFiles", [fixture("photo.png"), fixture("photo.jpg")]);
+  await page.click("#imgGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("imgStatus").textContent));
+  const [a, b] = await page.$$eval("#imgResults li", (l) => l.map((e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top) }; }));
+  assert.equal(a.y, b.y); assert.ok(b.x > a.x, JSON.stringify({ a, b }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  const drop2 = await box("#imgDrop"), field2 = await box("#pane-image .field");
+  assert.equal(field2.x, drop2.x); assert.ok(field2.y > drop2.bottom, JSON.stringify({ drop2, field2 }));
+  const [a2, b2] = await page.$$eval("#imgResults li", (l) => l.map((e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top) }; }));
+  assert.equal(a2.x, b2.x); assert.ok(b2.y > a2.y);
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
   await context.close();
 });
 

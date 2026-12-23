@@ -16,6 +16,7 @@
 <title>檔案轉換器</title>
 <style>
 /* One column, four tabs (圖片 / 影音 / PDF / 試算表). Each tab: pick files, a few options, a button, then the results list.
+   A computer (1024 px and wider) puts the files and the options side by side and the results two to a row: see the rule before the light version.
    Look: 夜空玻璃, same as the 作品總覽 page: a deep-blue gradient, frosted-glass cards, the tool's own amber. Dark is the base;
    a phone or computer set to light gets the light version at the end (same glass and amber, light ground, dark text). */
 :root {
@@ -120,6 +121,19 @@ footer a { color: var(--accent); }
   .drop:not(.over):hover { border-color: rgba(255, 255, 255, .4); }
   .results a.dl:hover { text-decoration: underline; }
 }
+/* Computer (1024 px and wider): up to 1040 px; in each tab the files picked (.src: drop area and list) on the left, the options
+   and the button (.opt) on the right, the status and the results across under them, the results two to a row.
+   On a phone .setup / .src / .opt are display: contents, so their children are the card's flex items exactly as before. */
+.setup, .src, .opt { display: contents; }
+@media (min-width: 1024px) {
+  .wrap { max-width: 1040px; }
+  .setup { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+  .src, .opt { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .card .card .src, .card .card .opt { gap: 12px; }
+  .src .drop { flex: 1 0 auto; }
+  .results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
+  .results li:nth-child(2) { border-top: none; }
+}
 /* Light version: follows the system setting (like salary-meter and currency-converter). Same glass cards and amber; light
    ground, dark text (body text at least 4.5:1 on the cards and the ground). The dark look above stays exactly as it was. */
 @media (prefers-color-scheme: light) {
@@ -175,12 +189,14 @@ footer a { color: var(--accent); }
 
   <!-- ===== 圖片 ===== -->
   <section id="pane-image" role="tabpanel" aria-labelledby="tab-image" class="card">
+    <div class="setup"><div class="src">
     <label class="drop" id="imgDrop">
       <strong>選擇圖片</strong><span>可以多選，也可以拖進來</span>
       <span class="hint">JPG、PNG、WebP、GIF、BMP、HEIC（iPhone 照片）</span>
       <input type="file" id="imgFiles" accept="image/*,.heic,.heif" multiple>
     </label>
     <ul class="picked" id="imgPicked"></ul>
+    </div><div class="opt">
     <div class="field"><span>轉成</span>
       <div class="seg" role="radiogroup" aria-label="輸出格式">
         <label><input type="radio" name="imgFmt" value="jpg" checked><span>JPG</span></label>
@@ -198,6 +214,7 @@ footer a { color: var(--accent); }
         </select></div>
     </div>
     <button type="button" class="go" id="imgGo" disabled>開始轉換</button>
+    </div></div>
     <p class="status" id="imgStatus" aria-live="polite"></p>
     <ul class="results" id="imgResults"></ul>
     <div class="allbar" id="imgAll" hidden></div>
@@ -205,12 +222,14 @@ footer a { color: var(--accent); }
 
   <!-- ===== 影音 ===== -->
   <section id="pane-video" role="tabpanel" aria-labelledby="tab-video" class="card" hidden>
+    <div class="setup"><div class="src">
     <label class="drop" id="vidDrop">
       <strong>選擇影片或音檔</strong><span>一次一個，也可以拖進來</span>
       <span class="hint">MP4、MOV、WebM、MKV 等</span>
       <input type="file" id="vidFile" accept="video/*,audio/*,.mkv,.mov">
     </label>
     <ul class="picked" id="vidPicked"></ul>
+    </div><div class="opt">
     <div class="field"><span>轉成</span>
       <div class="seg" role="radiogroup" aria-label="輸出格式">
         <label><input type="radio" name="vidFmt" value="mp4" checked><span>MP4</span></label>
@@ -233,6 +252,7 @@ footer a { color: var(--accent); }
     </div>
     <p class="hint" id="vidNote">第一次轉影片要先下載約 31 MB 的轉檔程式，之後會存在這台裝置。用手機轉長影片會很久，轉 WebM 又比 MP4 慢。</p>
     <div class="allbar"><button type="button" class="go" id="vidGo" disabled style="flex:1">開始轉換</button><button type="button" class="ghost" id="vidCancel" hidden>取消</button></div>
+    </div></div>
     <div class="bar" id="vidBar" role="progressbar" aria-label="轉換進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i></i></div>
     <p class="status" id="vidStatus" aria-live="polite"></p>
     <ul class="results" id="vidResults"></ul>
@@ -248,11 +268,13 @@ footer a { color: var(--accent); }
 
     <div id="mode-img2pdf">
       <div class="card" style="padding:0;border:none;gap:12px">
+        <div class="setup"><div class="src">
         <label class="drop" id="i2pDrop">
           <strong>選擇圖片</strong><span>可以多選，一張圖一頁，順序可以調</span>
           <input type="file" id="i2pFiles" accept="image/*,.heic,.heif" multiple>
         </label>
         <ul class="picked" id="i2pPicked"></ul>
+        </div><div class="opt">
         <div class="field"><span>頁面</span>
           <div class="seg" role="radiogroup" aria-label="頁面大小">
             <label><input type="radio" name="i2pPage" value="fit" checked><span>跟圖片一樣比例</span></label>
@@ -260,16 +282,19 @@ footer a { color: var(--accent); }
           </div>
         </div>
         <button type="button" class="go" id="i2pGo" disabled>產生 PDF</button>
+        </div></div>
       </div>
     </div>
 
     <div id="mode-pdf2img" hidden>
       <div class="card" style="padding:0;border:none;gap:12px">
+        <div class="setup"><div class="src">
         <label class="drop" id="p2iDrop">
           <strong>選擇 PDF</strong><span>每一頁存成一張圖</span>
           <input type="file" id="p2iFile" accept="application/pdf,.pdf">
         </label>
         <ul class="picked" id="p2iPicked"></ul>
+        </div><div class="opt">
         <div class="row2">
           <div class="field"><span>格式</span>
             <div class="seg" role="radiogroup" aria-label="圖片格式">
@@ -282,17 +307,21 @@ footer a { color: var(--accent); }
         </div>
         <div class="field"><label for="p2iPages">頁數</label><input type="text" id="p2iPages" placeholder="不填＝全部，例如 1-3,5" autocomplete="off"></div>
         <button type="button" class="go" id="p2iGo" disabled>轉成圖片</button>
+        </div></div>
       </div>
     </div>
 
     <div id="mode-merge" hidden>
       <div class="card" style="padding:0;border:none;gap:12px">
+        <div class="setup"><div class="src">
         <label class="drop" id="mrgDrop">
           <strong>選擇 PDF</strong><span>選兩個以上，順序可以調</span>
           <input type="file" id="mrgFiles" accept="application/pdf,.pdf" multiple>
         </label>
         <ul class="picked" id="mrgPicked"></ul>
+        </div><div class="opt">
         <button type="button" class="go" id="mrgGo" disabled>合併成一個 PDF</button>
+        </div></div>
       </div>
     </div>
 
@@ -303,12 +332,14 @@ footer a { color: var(--accent); }
 
   <!-- ===== 試算表 ===== -->
   <section id="pane-sheet" role="tabpanel" aria-labelledby="tab-sheet" class="card" hidden>
+    <div class="setup"><div class="src">
     <label class="drop" id="shtDrop">
       <strong>選擇試算表</strong><span>可以多選，也可以拖進來</span>
       <span class="hint">Excel（xlsx、xls、xlsb、xlsm）、ODS、CSV、TSV、JSON、HTML 表格、Numbers、XML、SYLK、DIF、DBF</span>
       <input type="file" id="shtFiles" multiple accept=".xlsx,.xlsm,.xlsb,.xls,.ods,.fods,.numbers,.csv,.tsv,.tab,.txt,.prn,.json,.html,.htm,.xml,.slk,.sylk,.dif,.dbf">
     </label>
     <ul class="picked" id="shtPicked"></ul>
+    </div><div class="opt">
     <div class="field"><label for="shtFmt">轉成</label>
       <select id="shtFmt">
         <optgroup label="保留全部工作表">
@@ -334,6 +365,7 @@ footer a { color: var(--accent); }
     <label class="check"><input type="checkbox" id="shtRaw"> CSV／TSV 讀進來時全部當文字（保留電話、編號開頭的 0）</label>
     <p class="hint">第一次轉試算表要先下載約 1 MB 的試算表程式，之後會存在這台裝置。</p>
     <button type="button" class="go" id="shtGo" disabled>開始轉換</button>
+    </div></div>
     <p class="status" id="shtStatus" aria-live="polite"></p>
     <ul class="results" id="shtResults"></ul>
     <div class="allbar" id="shtAll" hidden></div>

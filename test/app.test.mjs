@@ -461,7 +461,13 @@ test("look: a light system setting gets a light ground and dark text; dark stays
       const muted = rgb(getComputedStyle(document.querySelector("header p")).color);
       const go = getComputedStyle(document.getElementById("imgGo"));
       const meta = [...document.querySelectorAll('meta[name="theme-color"]')].find((m) => !m.media || matchMedia(m.media).matches);
-      return { ground: lum(ground), ink: lum(ink), body: ratio(ink, ground), small: ratio(muted, ground), go: ratio(rgb(go.color), rgb(go.backgroundColor)), theme: meta?.content };
+      // a text field's hint (例如 65，不填＝從頭) on the field over the card over the ground
+      const rgba = (s) => { const v = s.match(/[\d.]+/g).map(Number); return [v.slice(0, 3), v.length > 3 ? v[3] : 1]; };
+      const over = ([c, a], bg) => c.map((v, i) => a * v + (1 - a) * bg[i]);
+      const field = document.getElementById("vidStart");
+      const under = over(rgba(getComputedStyle(field).backgroundColor), over(rgba(getComputedStyle(field.closest(".card")).backgroundColor), ground));
+      const hint = ratio(rgb(getComputedStyle(field, "::placeholder").color), under);
+      return { ground: lum(ground), ink: lum(ink), body: ratio(ink, ground), small: ratio(muted, ground), go: ratio(rgb(go.color), rgb(go.backgroundColor)), hint, theme: meta?.content };
     });
     if (colorScheme === "light") {
       assert.ok(c.ground > 0.75 && c.ink < 0.05, JSON.stringify(c));
@@ -471,6 +477,7 @@ test("look: a light system setting gets a light ground and dark text; dark stays
       assert.equal(c.theme, "#0b1220");
     }
     assert.ok(c.body >= 4.5 && c.small >= 4.5 && c.go >= 4.5, JSON.stringify(c));   // the main button reads in both
+    assert.ok(c.hint >= 4.5, JSON.stringify(c));   // and so does a text field's hint
     // the footer on a computer: as wide as the cards, centred, .85rem under a thin rule, its text and links at least 4.5:1
     await page.setViewportSize({ width: 1280, height: 800 });
     const f = await page.evaluate(() => {

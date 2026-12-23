@@ -1,7 +1,7 @@
 // Offline support: the app shell is cached on install. The libraries in vendor/ (HEIC, PDF, the ffmpeg wrapper) are cached the first time
 // they are used, in their own cache LIBS, and served from it from then on: they only change when vendor/README.md's versions do, and then LIBS is bumped.
 // ffmpeg's core comes from jsDelivr and is kept by the page itself (Cache API, see app.js), not here.
-const CACHE = "file-converter-v15";
+const CACHE = "file-converter-v16";
 const LIBS = "file-converter-libs-1";
 const SHELL = ["./", "index.html", "app.js", "core.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png"];
 

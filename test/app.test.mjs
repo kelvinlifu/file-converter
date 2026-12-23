@@ -471,6 +471,22 @@ test("look: a light system setting gets a light ground and dark text; dark stays
       assert.equal(c.theme, "#0b1220");
     }
     assert.ok(c.body >= 4.5 && c.small >= 4.5 && c.go >= 4.5, JSON.stringify(c));   // the main button reads in both
+    // the footer on a computer: as wide as the cards, centred, .85rem under a thin rule, its text and links at least 4.5:1
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const f = await page.evaluate(() => {
+      const rgb = (s) => s.match(/[\d.]+/g).slice(0, 3).map(Number);
+      const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+      const ground = rgb(getComputedStyle(document.documentElement).backgroundColor);
+      const foot = document.querySelector("footer"), s = getComputedStyle(foot), fr = foot.getBoundingClientRect(), cr = document.getElementById("pane-image").getBoundingClientRect();
+      return { size: s.fontSize, align: s.textAlign, rule: s.borderTopWidth, x: Math.round(fr.left - cr.left), w: Math.round(fr.width - cr.width),
+        text: ratio(rgb(s.color), ground), link: ratio(rgb(getComputedStyle(foot.querySelector("a")).color), ground) };
+    });
+    assert.deepEqual([f.size, f.align, f.rule, f.x, f.w], ["13.6px", "center", "1px", 0, 0], JSON.stringify(f));
+    assert.ok(f.text >= 4.5 && f.link >= 4.5, JSON.stringify(f));
+    await page.setViewportSize({ width: 390, height: 844 });
+    const ph = await page.evaluate(() => { const s = getComputedStyle(document.querySelector("footer")); return [s.fontSize, s.textAlign, s.borderTopWidth, s.paddingLeft]; });
+    assert.deepEqual(ph, ["12.48px", "start", "0px", "6px"]);   // the phone's footer as before
     assert.deepEqual(errors, []);
     await context.close();
   }

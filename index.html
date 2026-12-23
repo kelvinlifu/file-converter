@@ -133,6 +133,8 @@ footer a { color: var(--accent); }
   .src .drop { flex: 1 0 auto; }
   .results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
   .results li:nth-child(2) { border-top: none; }
+  /* The footer runs as wide as the cards, centred, a size larger, under a thin rule (on a phone it stays as above) */
+  footer { font-size: .85rem; padding: 14px 0 0; border-top: 1px solid var(--line); text-align: center; align-items: center; gap: 6px; }
 }
 /* Light version: follows the system setting (like salary-meter and currency-converter). Same glass cards and amber; light
    ground, dark text (body text at least 4.5:1 on the cards and the ground). The dark look above stays exactly as it was. */

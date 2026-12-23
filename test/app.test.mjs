@@ -433,6 +433,23 @@ test("look: an empty file list, status line and results leave no blank gap in th
   await context.close();
 });
 
+test("look: a finished picture's thumbnail sits on a checkerboard; controls aren't selected by a long press, file names still are", async () => {
+  const { page, context, errors, outside } = await open({ viewport: { width: 390, height: 844 } });
+  await page.setInputFiles("#imgFiles", [fixture("photo.png")]);
+  await pick(page, "imgFmt", "png");
+  await page.click("#imgGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("imgStatus").textContent));
+  const thumb = await page.$eval("#imgResults img.thumb", (e) => { const s = getComputedStyle(e); return { bg: s.backgroundImage, fit: s.objectFit, w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height }; });
+  assert.match(thumb.bg, /conic-gradient/);
+  assert.equal(thumb.fit, "cover");
+  assert.deepEqual([thumb.w, thumb.h], [56, 56]);
+  const sel = (q) => page.$eval(q, (e) => getComputedStyle(e).userSelect);
+  for (const q of ["#tab-pdf", "#imgGo", "#imgDrop", "label:has(> input[name='imgFmt'])", "label.check"]) assert.equal(await sel(q), "none", q);
+  for (const q of ["#imgResults .n", "#imgResults .s", "#imgStatus", "#vidStart", "#p2iPages"]) assert.notEqual(await sel(q), "none", q);
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
 test("look: the 畫質 slider sits level with the 長邊最多 list beside it, and a button that is off looks off", async () => {
   const { page, context, errors } = await open({ viewport: { width: 390, height: 844 } });
   const level = () => page.evaluate(() => {

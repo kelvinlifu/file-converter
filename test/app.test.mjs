@@ -186,6 +186,9 @@ test("PDF: pictures into one PDF, a page each", async () => {
   assert.match(await page.textContent("#i2pPicked li:first-child"), /1\. photo\.png/);
   // the list was rebuilt: focus stays with the moved file (its ↑ is off now, so ↓)
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "往下移：photo.png");
+  // ↑ ↓ ✕ are drawn line icons (no font characters), 18 px, named by aria-label
+  const icons = await page.$$eval("#i2pPicked li:first-child button", (bs) => bs.map((b) => [b.textContent, b.querySelectorAll("svg path").length, Math.round(b.querySelector("svg").getBoundingClientRect().width)]));
+  assert.deepEqual(icons, [["", 1, 18], ["", 1, 18], ["", 1, 18]]);
   await pick(page, "i2pPage", "a4");
   await page.click("#i2pGo");
   await page.waitForFunction(() => /完成/.test(document.getElementById("pdfStatus").textContent));

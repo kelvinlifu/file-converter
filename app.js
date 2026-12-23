@@ -121,9 +121,10 @@
       var n = document.createElement("span"); n.className = "n"; n.textContent = (reorder ? (i + 1) + ". " : "") + f.name;
       var s = document.createElement("span"); s.className = "s"; s.textContent = FC.formatBytes(f.size);
       li.appendChild(n); li.appendChild(s);
-      // `to`: the row the item is in afterwards, where the focus goes back (onChange rebuilds the list, which drops it)
+      // `to`: the row the item is in afterwards, where the focus goes back (onChange rebuilds the list, which drops it).
+      // `text` (↑ ↓ ✕) picks the line icon drawn on the button and is kept in data-act for refocus; the button is named by its aria-label.
       function btn(text, label, disabled, to, fn) {
-        var b = document.createElement("button"); b.type = "button"; b.textContent = text; b.setAttribute("aria-label", label + "：" + f.name);
+        var b = document.createElement("button"); b.type = "button"; b.dataset.act = text; b.innerHTML = PICK_ICONS[text]; b.setAttribute("aria-label", label + "：" + f.name);
         b.disabled = disabled; b.addEventListener("click", function () { fn(); refocus(ul, to, text); }); li.appendChild(b);
       }
       if (reorder) {
@@ -135,12 +136,20 @@
     });
   }
 
+  // Line icons for the picked list's buttons, drawn like the header's .ico (stroke 2 of 24), instead of ↑ ↓ ✕ characters that change with the font
+  var PICK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+  var PICK_ICONS = {
+    "↑": PICK_SVG + '<path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+    "↓": PICK_SVG + '<path d="M12 5v14M6 13l6 6 6-6"/></svg>',
+    "✕": PICK_SVG + '<path d="M6 6l12 12M18 6 6 18"/></svg>'
+  };
+
   // The same button of row i (or the last row), else another of its buttons that is on; nothing when the list is empty
   function refocus(ul, i, text) {
     var li = ul.children[Math.min(i, ul.children.length - 1)];
     if (!li) return;
     var on = Array.prototype.filter.call(li.querySelectorAll("button"), function (b) { return !b.disabled; });
-    var b = on.filter(function (b) { return b.textContent === text; })[0] || on[0];
+    var b = on.filter(function (b) { return b.dataset.act === text; })[0] || on[0];
     if (b) b.focus();
   }
 

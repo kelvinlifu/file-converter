@@ -169,11 +169,14 @@ test("PDF: pictures into one PDF, a page each", async () => {
   await page.setInputFiles("#i2pFiles", [fixture("photo.jpg"), fixture("photo.png")]);
   await page.click("#i2pPicked li:nth-child(2) button[aria-label^='往上移']");
   assert.match(await page.textContent("#i2pPicked li:first-child"), /1\. photo\.png/);
+  // the list was rebuilt: focus stays with the moved file (its ↑ is off now, so ↓)
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "往下移：photo.png");
   await pick(page, "i2pPage", "a4");
   await page.click("#i2pGo");
   await page.waitForFunction(() => /完成/.test(document.getElementById("pdfStatus").textContent));
   const doc = await PDFLib.PDFDocument.load(await resultBytes(page, "pdfResults"));
   assert.equal(doc.getPageCount(), 2);
+  assert.match(await page.getAttribute("#pdfResults a.dl", "aria-label"), /^下載 photo/);
   assert.ok(Math.abs(doc.getPage(0).getHeight() - 595.28) < 0.1);   // landscape A4 for a landscape photo
   assert.deepEqual(errors, []); assert.deepEqual(outside, []);
   await context.close();
@@ -440,6 +443,17 @@ test("sheets: several files at once, a bad one fails on its own line", { skip: n
   assert.deepEqual(await page.$$eval("#shtResults li:not(.bad) .n", (els) => els.map((e) => e.textContent)), ["a.xlsx", "c.xlsx"]);
   assert.match(await page.textContent("#shtResults li.bad"), /JSON/);
   assert.deepEqual(sheetRows(Buffer.from(await resultBytes(page, "shtResults", 0)), "x").rows, [["品項", "價格"], ["茶", 30]]);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("sheets: a read error about the one file picked goes away once that file is removed", { skip: noSheet }, async () => {
+  const { page, context, errors } = await open();
+  await page.click("#tab-sheet");
+  await page.setInputFiles("#shtFiles", [{ name: "b.json", mimeType: "application/json", buffer: Buffer.from("{not json") }]);
+  await page.waitForFunction(() => document.getElementById("shtStatus").classList.contains("err"));
+  await page.click("#shtPicked button[aria-label^='移除']");
+  assert.equal(await page.textContent("#shtStatus"), "");
   assert.deepEqual(errors, []);
   await context.close();
 });

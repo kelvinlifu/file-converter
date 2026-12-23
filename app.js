@@ -45,9 +45,10 @@
     el.classList.toggle("err", !!isErr);
   }
 
+  // Our own messages as they are; anything else (the browser's or a library's, usually English) gets a plain Chinese line first, the original kept in brackets
   function errText(err) {
     var m = err && (err.userMessage || err.message) || String(err);
-    return err && err.userMessage ? m : "轉不了：" + m;
+    return err && err.userMessage ? m : "轉不了，可能是檔案壞了、太大，或這個瀏覽器不支援（" + m + "）";
   }
 
   function userError(msg) { var e = new Error(msg); e.userMessage = msg; return e; }
@@ -97,17 +98,27 @@
       var n = document.createElement("span"); n.className = "n"; n.textContent = (reorder ? (i + 1) + ". " : "") + f.name;
       var s = document.createElement("span"); s.className = "s"; s.textContent = FC.formatBytes(f.size);
       li.appendChild(n); li.appendChild(s);
-      function btn(text, label, disabled, fn) {
+      // `to`: the row the item is in afterwards, where the focus goes back (onChange rebuilds the list, which drops it)
+      function btn(text, label, disabled, to, fn) {
         var b = document.createElement("button"); b.type = "button"; b.textContent = text; b.setAttribute("aria-label", label + "：" + f.name);
-        b.disabled = disabled; b.addEventListener("click", fn); li.appendChild(b);
+        b.disabled = disabled; b.addEventListener("click", function () { fn(); refocus(ul, to, text); }); li.appendChild(b);
       }
       if (reorder) {
-        btn("↑", "往上移", i === 0, function () { list.splice(i - 1, 0, list.splice(i, 1)[0]); onChange(); });
-        btn("↓", "往下移", i === list.length - 1, function () { list.splice(i + 1, 0, list.splice(i, 1)[0]); onChange(); });
+        btn("↑", "往上移", i === 0, i - 1, function () { list.splice(i - 1, 0, list.splice(i, 1)[0]); onChange(); });
+        btn("↓", "往下移", i === list.length - 1, i + 1, function () { list.splice(i + 1, 0, list.splice(i, 1)[0]); onChange(); });
       }
-      btn("✕", "移除", false, function () { list.splice(i, 1); onChange(); });
+      btn("✕", "移除", false, i, function () { list.splice(i, 1); onChange(); });
       ul.appendChild(li);
     });
+  }
+
+  // The same button of row i (or the last row), else another of its buttons that is on; nothing when the list is empty
+  function refocus(ul, i, text) {
+    var li = ul.children[Math.min(i, ul.children.length - 1)];
+    if (!li) return;
+    var on = Array.prototype.filter.call(li.querySelectorAll("button"), function (b) { return !b.disabled; });
+    var b = on.filter(function (b) { return b.textContent === text; })[0] || on[0];
+    if (b) b.focus();
   }
 
   // ---------- results ----------
@@ -133,7 +144,7 @@
     var n = document.createElement("div"); n.className = "n"; n.textContent = name;
     var s = document.createElement("div"); s.className = "s"; s.textContent = FC.formatBytes(blob.size) + (note ? "・" + note : "");
     mid.appendChild(n); mid.appendChild(s);
-    var a = document.createElement("a"); a.className = "dl"; a.href = url; a.download = name; a.textContent = "下載";
+    var a = document.createElement("a"); a.className = "dl"; a.href = url; a.download = name; a.textContent = "下載"; a.setAttribute("aria-label", "下載 " + name);
     li.appendChild(thumb); li.appendChild(mid); li.appendChild(a);
     if (/^(video|audio)\//.test(blob.type)) {
       var media = document.createElement(/^video/.test(blob.type) ? "video" : "audio");
@@ -630,6 +641,8 @@
   }
 
   function shtChanged() {
+    // A read error was about the file picked then: once the list changes it no longer applies
+    if (!sht.running && $("shtStatus").classList.contains("err")) setStatus($("shtStatus"), "");
     renderPicked($("shtPicked"), sht.list, false, shtChanged);
     $("shtGo").disabled = !sht.list.length || sht.running;
     sht.sheets = null;

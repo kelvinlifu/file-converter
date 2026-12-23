@@ -125,6 +125,22 @@ footer a { color: var(--accent); }
   .drop:not(.over):hover { border-color: rgba(255, 255, 255, .4); }
   .results a.dl:hover { text-decoration: underline; }
 }
+/* Below 300 px - a phone zoomed to 150-200 % (390 px is 260 / 195 px then): four tabs in a row left 試算表 a character to a line,
+   WebM ran out of its button, and a picked file's name or a result's name was squeezed to nothing by its buttons. Here the tabs go
+   two to a row, the format buttons wrap, side-by-side options stack, a picked file's size and buttons go under its name, and a result's
+   下載 under its name beside a smaller picture. 320 px phones and wider (the narrowest real ones) keep the layout above. */
+@media (max-width: 299px) {
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; }
+  .seg { flex-wrap: wrap; }
+  .seg button, .seg label { flex: 1 1 auto; }
+  .row2 { grid-template-columns: minmax(0, 1fr); }
+  .picked li { flex-wrap: wrap; padding-block: 4px; }
+  .picked li .n { flex-basis: 100%; }
+  .picked li .s { margin-right: auto; }
+  .results li { grid-template-columns: 40px minmax(0, 1fr); }
+  .results .thumb { width: 40px; height: 40px; border-radius: 10px; }
+  .results a.dl { grid-column: 2; justify-self: start; padding: 4px 0; }
+}
 /* Computer (1024 px and wider): up to 1040 px; in each tab the files picked (.src: drop area and list) on the left, the options
    and the button (.opt) on the right, the status and the results across under them, the results two to a row.
    On a phone .setup / .src / .opt are display: contents, so their children are the card's flex items exactly as before. */

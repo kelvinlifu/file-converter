@@ -427,6 +427,33 @@ test("look: an empty file list, status line and results leave no blank gap in th
   await context.close();
 });
 
+test("look: a light system setting gets a light ground and dark text; dark stays the night-sky look", async () => {
+  for (const colorScheme of ["light", "dark"]) {
+    const { page, context, errors } = await open({ colorScheme });
+    const c = await page.evaluate(() => {
+      const rgb = (s) => s.match(/[\d.]+/g).slice(0, 3).map(Number);
+      const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+      const ground = rgb(getComputedStyle(document.documentElement).backgroundColor);
+      const ink = rgb(getComputedStyle(document.body).color);
+      const muted = rgb(getComputedStyle(document.querySelector("header p")).color);
+      const go = getComputedStyle(document.getElementById("imgGo"));
+      const meta = [...document.querySelectorAll('meta[name="theme-color"]')].find((m) => !m.media || matchMedia(m.media).matches);
+      return { ground: lum(ground), ink: lum(ink), body: ratio(ink, ground), small: ratio(muted, ground), go: ratio(rgb(go.color), rgb(go.backgroundColor)), theme: meta?.content };
+    });
+    if (colorScheme === "light") {
+      assert.ok(c.ground > 0.75 && c.ink < 0.05, JSON.stringify(c));
+      assert.equal(c.theme, "#e8eef8");
+    } else {
+      assert.ok(c.ground < 0.01 && c.ink > 0.85, JSON.stringify(c));
+      assert.equal(c.theme, "#0b1220");
+    }
+    assert.ok(c.body >= 4.5 && c.small >= 4.5 && c.go >= 4.5, JSON.stringify(c));   // the main button reads in both
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+});
+
 // ---------- 試算表 ----------
 
 function makeBook() {

@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b1220">
+<meta name="theme-color" content="#0b1220" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#e8eef8" media="(prefers-color-scheme: light)">
 <meta name="description" content="在瀏覽器裡轉圖片、影片、PDF、試算表，檔案不會上傳">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -15,7 +16,8 @@
 <title>檔案轉換器</title>
 <style>
 /* One column, four tabs (圖片 / 影音 / PDF / 試算表). Each tab: pick files, a few options, a button, then the results list.
-   Look: 夜空玻璃, same as the 作品總覽 page: always dark, a deep-blue gradient, frosted-glass cards, the tool's own amber. */
+   Look: 夜空玻璃, same as the 作品總覽 page: a deep-blue gradient, frosted-glass cards, the tool's own amber. Dark is the base;
+   a phone or computer set to light gets the light version at the end (same glass and amber, light ground, dark text). */
 :root {
   --ground: #070b14; --panel: rgba(255, 255, 255, .08); --field: rgba(255, 255, 255, .06); --ink: #f2f5fa; --muted: #9fb0c8; --line: rgba(255, 255, 255, .12);
   --brand: #e0961a; --accent: #ffc766; --accent-soft: rgba(255, 199, 102, .14); --ok: #6fd39a; --warn: #ff8a6b;
@@ -117,6 +119,39 @@ footer a { color: var(--accent); }
   .go:hover:not(:disabled) { background: #dfe7f7; }
   .drop:not(.over):hover { border-color: rgba(255, 255, 255, .4); }
   .results a.dl:hover { text-decoration: underline; }
+}
+/* Light version: follows the system setting (like salary-meter and currency-converter). Same glass cards and amber; light
+   ground, dark text (body text at least 4.5:1 on the cards and the ground). The dark look above stays exactly as it was. */
+@media (prefers-color-scheme: light) {
+  :root {
+    --ground: #eef2f9; --panel: rgba(255, 255, 255, .62); --field: rgba(255, 255, 255, .75); --ink: #121a2b; --muted: #4a5870; --line: rgba(18, 32, 64, .13);
+    --accent: #8a5000; --accent-soft: rgba(224, 150, 26, .14); --ok: #18693c; --warn: #a8340f;
+    color-scheme: light;
+  }
+  body { background: radial-gradient(120% 60% at 15% 0%, #d6e2f8 0%, #e8eef8 58%, #f2f5fa 100%) fixed, var(--ground); }
+  .ico { box-shadow: 0 8px 18px rgba(150, 95, 10, .25); }
+  .card { box-shadow: 0 6px 24px rgba(18, 32, 64, .06); }
+  .card .card { box-shadow: none; }
+  .tabs, .seg { background: rgba(18, 32, 64, .06); }
+  .tabs button[aria-selected="true"] { background: #121a2b; color: #fff; }
+  .drop { border-color: rgba(18, 32, 64, .25); background: rgba(255, 255, 255, .45); }
+  .drop.over { border-color: var(--accent); background: var(--accent-soft); }
+  select, input[type="text"] { border-color: rgba(18, 32, 64, .18); }
+  select option { background: #fff; }
+  input[type="text"]::placeholder { color: #5f6d84; }
+  .go { color: #fff; background: #121a2b; box-shadow: 0 8px 20px rgba(18, 32, 64, .25); }
+  .go:disabled { box-shadow: none; }
+  .ghost { background: rgba(18, 32, 64, .07); }
+  .bar { background: rgba(18, 32, 64, .1); }
+  .results .thumb { background: rgba(18, 32, 64, .06); }
+  :focus-visible, .seg label:has(input:focus-visible), .drop:has(input:focus-visible) { outline-color: #b35c00; }
+  @media (hover: hover) {
+    .tabs button[aria-selected="false"]:hover, .seg button[aria-pressed="false"]:hover { background: rgba(18, 32, 64, .05); }
+    .seg label:not(:has(input:checked)):hover { background: rgba(18, 32, 64, .05); }
+    .ghost:hover:not(:disabled), .picked li button:hover:not(:disabled) { background: rgba(18, 32, 64, .12); }
+    .go:hover:not(:disabled) { background: #2a3550; }
+    .drop:not(.over):hover { border-color: rgba(18, 32, 64, .4); }
+  }
 }
 @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
 </style>

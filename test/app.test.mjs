@@ -450,6 +450,22 @@ test("look: a finished picture's thumbnail sits on a checkerboard; controls aren
   await context.close();
 });
 
+test("look: a status line's running number (12.3 MB / 32 MB, 37%) has digits of one width, the words around it don't", async () => {
+  const { page, context, errors, outside } = await open();
+  // the part setCounting keeps rewriting is the .count span; build the same shape it does
+  const look = await page.evaluate(() => {
+    const el = document.getElementById("vidStatus");
+    el.textContent = "下載轉檔程式 ";
+    const sp = document.createElement("span"); sp.className = "count"; sp.textContent = "12.3 MB / 32 MB"; el.appendChild(sp);
+    el.appendChild(document.createTextNode("（只有第一次）"));
+    return { count: getComputedStyle(sp).fontVariantNumeric, line: getComputedStyle(el).fontVariantNumeric };
+  });
+  assert.equal(look.count, "tabular-nums");
+  assert.equal(look.line, "normal");
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
 test("look: the 畫質 slider sits level with the 長邊最多 list beside it, and a button that is off looks off", async () => {
   const { page, context, errors } = await open({ viewport: { width: 390, height: 844 } });
   const level = () => page.evaluate(() => {

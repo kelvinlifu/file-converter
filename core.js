@@ -155,12 +155,14 @@
     if (opts.start > 0) a.push("-ss", String(opts.start));
     a.push("-i", opts.input);
     if (opts.duration > 0) a.push("-t", String(opts.duration));
-    var h = opts.height > 0 ? opts.height : 0;
-    var scale = h ? "scale=-2:'min(" + h + ",ih)'" : "";
+    // 1080p / 720p / 480p is the short side, as a phone's video app means it: a portrait 1080×1920 at 720p is 720×1280, not 406×720.
+    // The side is even (x264 with yuv420p needs that) and -2 works out the other one, even too; iw / ih are after the clip's rotation
+    var h = opts.height > 0 ? opts.height : 0, side = function (d) { return "trunc(min(" + h + "," + d + ")/2)*2"; };
+    var scale = h ? "scale='if(gt(iw,ih),-2," + side("iw") + ")':'if(gt(iw,ih)," + side("ih") + ",-2)'" : "";
     switch (opts.format) {
       case "mp4":
-        // x264 with yuv420p needs an even width and height: a cropped clip of 161×121 (or one under 720 with an odd height) fails otherwise
-        a.push("-vf", h ? "scale=-2:'trunc(min(" + h + ",ih)/2)*2'" : "scale=trunc(iw/2)*2:trunc(ih/2)*2");
+        // x264 with yuv420p needs an even width and height: a cropped clip of 161×121 fails otherwise
+        a.push("-vf", scale || "scale=trunc(iw/2)*2:trunc(ih/2)*2");
         a.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart");
         break;

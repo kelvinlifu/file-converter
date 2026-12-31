@@ -7,6 +7,8 @@ version here, in README.md and in package.json (devDependencies used by the test
 | --- | --- | --- | --- | --- |
 | vendor/ffmpeg/*.js | @ffmpeg/ffmpeg | 0.12.15 | dist/esm/{classes,const,errors,index,types,utils,worker}.js | MIT (licenses/ffmpeg-wasm.txt) |
 | vendor/pdfjs/pdf.min.mjs, pdf.worker.min.mjs | pdfjs-dist | 6.5.438 | build/ | Apache-2.0 (licenses/pdfjs-dist.txt) |
+| vendor/pdfjs/cmaps/, standard_fonts/, iccs/ | pdfjs-dist | 6.5.438 | cmaps/, standard_fonts/, iccs/ | see the LICENSE files in each |
+| vendor/pdfjs/wasm/{openjpeg,jbig2,qcms_bg}.wasm | pdfjs-dist | 6.5.438 | wasm/ (without its quickjs files and no-wasm fallbacks) | see the LICENSE files there |
 | vendor/pdf-lib.min.js | pdf-lib | 1.17.1 | dist/pdf-lib.min.js | MIT (licenses/pdf-lib.txt) |
 | vendor/heic-to.js | heic-to | 1.6.7 | dist/iife/heic-to.js | LGPL-3.0 (licenses/heic-to.txt) |
 

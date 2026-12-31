@@ -564,6 +564,21 @@
   });
 
   // PDF 轉圖片
+  // What PDF.js needs besides its script, fetched one file at a time only when a PDF asks for it: tables for Chinese / Japanese / Korean text whose font
+  // isn't in the PDF, the standard symbol fonts, and decoders for JPEG 2000 and JBIG2 (scanners) pictures. Without them that text or picture is left out
+  var PDFJS_FILES = { cMapUrl: "cmaps/", standardFontDataUrl: "standard_fonts/", wasmUrl: "wasm/", iccUrl: "iccs/" };
+  function pdfjsOptions(data) {
+    var o = { data: data, isEvalSupported: false };
+    Object.keys(PDFJS_FILES).forEach(function (k) { o[k] = abs("vendor/pdfjs/" + PDFJS_FILES[k]); });
+    return o;
+  }
+  // PDF.js leaves out what it can't read (a broken picture, a table that didn't download) and still finishes the page: that picture is then null
+  // in the page's objects, that font an error text in the document's
+  function pageHasGaps(page) {
+    return [page.objs, page.commonObjs].some(function (objs) {
+      return Array.from(objs).some(function (o) { return o[1] === null || typeof o[1] === "string"; });
+    });
+  }
   var p2i = { file: null };
   function p2iChanged() {
     renderPicked($("p2iPicked"), p2i.file ? [p2i.file] : [], false, function () { p2i.file = null; p2iChanged(); });
@@ -575,7 +590,7 @@
     pdfResults.clear(); busy(true);
     setStatus($("pdfStatus"), "讀取 PDF…");
     Promise.all([loadPdfjs(), file.arrayBuffer()]).then(function (r) {
-      return r[0].getDocument({ data: new Uint8Array(r[1]), isEvalSupported: false }).promise.catch(function (err) {
+      return r[0].getDocument(pdfjsOptions(new Uint8Array(r[1]))).promise.catch(function (err) {
         if (err && err.name === "PasswordException") throw userError("這份 PDF 有密碼，目前還不能處理");
         throw userError("讀不了這份 PDF");
       });
@@ -583,7 +598,7 @@
       doc = d;
       var pages = FC.parsePageRange($("p2iPages").value, doc.numPages);
       if (!pages) throw userError("頁數看不懂，這份 PDF 有 " + doc.numPages + " 頁，可以填像 1-3,5 這樣");
-      var chain = Promise.resolve();
+      var chain = Promise.resolve(), gaps = 0;
       pages.forEach(function (p, i) {
         chain = chain.then(function () {
           setStatus($("pdfStatus"), "轉換第 " + p + " 頁（" + (i + 1) + " / " + pages.length + "）…");
@@ -598,14 +613,16 @@
             return page.render({ canvas: c, canvasContext: ctx, viewport: vp }).promise.then(function () {
               return canvasToBlob(c, fmt, fmt === "jpg" ? 0.92 : undefined);
             }).then(function (blob) {
-              pdfResults.add(FC.outName(file.name, fmt, "-p" + p), blob, c.width + "×" + c.height);
+              var gap = pageHasGaps(page);
+              if (gap) gaps++;
+              pdfResults.add(FC.outName(file.name, fmt, "-p" + p), blob, c.width + "×" + c.height + (gap ? " · 可能有字或圖沒畫出來" : ""));
               c.width = c.height = 0;
               page.cleanup();
             });
           });
         });
       });
-      return chain.then(function () { setStatus($("pdfStatus"), "完成 " + pages.length + " 頁"); });
+      return chain.then(function () { setStatus($("pdfStatus"), "完成 " + pages.length + " 頁" + (gaps ? "，其中 " + gaps + " 頁可能有字或圖沒畫出來，請打開看一下；連上網路再轉一次有時就好了" : "")); });
     }).catch(function (err) { setStatus($("pdfStatus"), errText(err), true); })
       .finally(function () {
         busy(false);

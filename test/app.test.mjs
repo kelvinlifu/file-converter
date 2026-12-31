@@ -224,6 +224,56 @@ test("PDF: chosen pages to PNG", async () => {
   await context.close();
 });
 
+// How much of each result picture is drawn on (not close to white), 0..1
+const inked = (page, list) => page.$$eval(`#${list} a.dl`, (as) => Promise.all(as.map(async (a) => {
+  const bmp = await createImageBitmap(await (await fetch(a.href)).blob());
+  const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+  const ctx = c.getContext("2d"); ctx.drawImage(bmp, 0, 0);
+  const d = ctx.getImageData(0, 0, c.width, c.height).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (Math.min(d[i], d[i + 1], d[i + 2]) < 128) n++;
+  return n / (c.width * c.height);
+})));
+const resultNotes = (page, list) => page.$$eval(`#${list} .s`, (els) => els.map((e) => e.textContent));
+async function pdfToPng(page, file) {
+  await page.click("#tab-pdf");
+  await page.click("button[data-mode='pdf2img']");
+  await page.setInputFiles("#p2iFile", fixture(file));
+  await pick(page, "p2iFmt", "png");
+  await page.click("#p2iGo");
+  await page.waitForFunction(() => /完成/.test(document.getElementById("pdfStatus").textContent) || document.getElementById("pdfStatus").classList.contains("err"), null, { timeout: 30000 });
+}
+
+test("PDF to pictures: Chinese text and symbols whose font isn't in the PDF are drawn", async () => {
+  const { page, context, errors, outside } = await open();
+  await pdfToPng(page, "cjk.pdf");   // Big5 and UTF-16 encoded Chinese, ZapfDingbats; none embedded
+  assert.equal(await page.textContent("#pdfStatus"), "完成 3 頁");
+  (await inked(page, "pdfResults")).forEach((r, i) => assert.ok(r > 0.01, `page ${i + 1}: ${r}`));
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
+test("PDF to pictures: JPEG 2000 and JBIG2 pictures are drawn; a page with one that can't be read says so", async () => {
+  const { page, context, errors, outside } = await open();
+  await pdfToPng(page, "pics.pdf");   // JPEG 2000, JBIG2, a cut-off JPEG 2000
+  assert.match(await page.textContent("#pdfStatus"), /^完成 3 頁，其中 1 頁可能有字或圖沒畫出來/);
+  const ink = await inked(page, "pdfResults"), notes = await resultNotes(page, "pdfResults");
+  assert.ok(ink[0] > 0.5 && ink[1] > 0.2, ink.join());
+  assert.deepEqual(notes.map((t) => /沒畫出來/.test(t)), [false, false, true]);
+  assert.deepEqual(errors, []); assert.deepEqual(outside, []);
+  await context.close();
+});
+
+test("PDF to pictures: when the table for Chinese text doesn't download, the page says so instead of just 完成", async () => {
+  const { page, context, errors } = await open();
+  await page.route((url) => url.pathname.includes("/cmaps/"), (r) => r.abort());
+  await pdfToPng(page, "cjk.pdf");
+  assert.match(await page.textContent("#pdfStatus"), /可能有字或圖沒畫出來.*連上網路/);
+  assert.match((await resultNotes(page, "pdfResults"))[0], /沒畫出來/);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("PDF: merge keeps the order and every page; a broken file is named", async () => {
   const { page, context, errors, outside } = await open();
   await page.click("#tab-pdf");
@@ -311,6 +361,16 @@ test("video: MP4 to MP3 and GIF with ffmpeg.wasm; the core downloads once", { ti
   assert.equal(await page.textContent("#vidStatus"), "完成");
   const mp4 = await resultBytes(page, "vidResults");
   assert.equal(Buffer.from(mp4.subarray(4, 8)).toString(), "ftyp");
+
+  // 480p is the short side: a portrait 540×960 clip becomes 480×854 (it was 270×480). WebM, which this Chromium can read the size of
+  await page.setInputFiles("#vidFile", fixture("portrait.mp4"));
+  await pick(page, "vidFmt", "webm");
+  await page.selectOption("#vidSize", "480");
+  await page.click("#vidGo");
+  await page.waitForFunction(() => document.querySelector("#vidResults .n")?.textContent === "portrait.webm" || /轉不了|失敗/.test(document.getElementById("vidStatus").textContent), null, { timeout: 120000 });
+  assert.equal(await page.textContent("#vidStatus"), "完成");
+  await page.waitForFunction(() => document.querySelector("#vidResults video").videoWidth > 0);
+  assert.deepEqual(await page.$eval("#vidResults video", (v) => [v.videoWidth, v.videoHeight]), [480, 854]);
 
   // A second page reads the core from the Cache API, not the network.
   const second = await context.newPage();
